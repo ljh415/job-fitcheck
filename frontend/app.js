@@ -1340,6 +1340,40 @@ async function submitUrl() {
     showToast(`${record.frontmatter.company_name} 분석 완료!`);
     navigate('detail', record.slug);
   } catch (e) {
+    // fetch 자체가 끊기면 TypeError다. 모바일은 앱을 전환해 탭이 백그라운드로 가면 연결을 끊지만
+    // 서버는 분석을 끝까지 저장하므로, 실패로 단정하지 않고 등록 여부를 확인한다.
+    if (e instanceof TypeError) return recoverInterruptedUrl(url);
+    setProgressError(e.message);
+    showToast(e.message, 'error');
+  }
+}
+
+// 연결이 끊긴 URL 등록의 결과를 찾는다. 서버는 저장 후에 진행 건수를 줄이므로
+// 진행 건수가 0일 때 목록에 없으면 실제로 실패한 것이다.
+async function recoverInterruptedUrl(url) {
+  setProgress('🔄 연결이 끊겨 분석 결과를 확인하는 중...');
+  try {
+    for (let i = 0; i < 100; i++) {
+      try {
+        const { count } = await api('/analysis-in-progress');
+        const list = await api('/companies');
+        const found = list.find(c => c.frontmatter.source_url === url);
+        if (found) {
+          setProgress(null);
+          showToast(`${found.frontmatter.company_name} 분석 완료!`);
+          navigate('detail', found.slug);
+          return;
+        }
+        if (count === 0) break;
+      } catch (e) {
+        if (!(e instanceof TypeError)) throw e; // 복귀 직후 네트워크 불안정은 재시도
+      }
+      await new Promise(r => setTimeout(r, 3000));
+    }
+    const msg = '연결이 끊겼고 등록된 공고를 찾지 못했습니다. 다시 시도해주세요.';
+    setProgressError(msg);
+    showToast(msg, 'error');
+  } catch (e) {
     setProgressError(e.message);
     showToast(e.message, 'error');
   }
