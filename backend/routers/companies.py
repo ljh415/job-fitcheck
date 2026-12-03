@@ -161,6 +161,11 @@ def build_fit_notification_materials(fm: CompanyFrontmatter) -> dict:
 
 _in_progress_count = 0
 
+# 분석 중인 공고 URL. 저장 전에는 source_url 중복 검사에 걸리지 않아서, 같은 URL 요청이 분석 도중에
+# 또 오면(모바일 브라우저가 끊긴 요청을 다시 보내는 경우 등) 같은 공고가 -1이 붙어 한 번 더 저장된다.
+# uvicorn 단일 프로세스·단일 이벤트 루프라 검사와 추가 사이에 await가 없으면 이 집합 하나로 막힌다.
+_in_flight_urls: set[str] = set()
+
 
 def _track_in_progress(fn):
     """분석 요청 전체(URL 스크래핑·이미지 OCR 같은 선행 구간 포함) 실행 중 건수를 추적한다.
@@ -756,8 +761,12 @@ async def add_from_url(req: FromUrlRequest):
                 "name": duplicate.frontmatter.company_name,
             },
         )
-    raw_text, company = await _fetch_posting(req.url)
+    # 저장된 공고 검사와 이 검사·추가 사이에는 await가 없어야 한다(있으면 두 요청이 모두 통과한다).
+    if req.url in _in_flight_urls:
+        raise HTTPException(status_code=409, detail={"in_progress": True, "message": "이 공고는 이미 분석 중입니다."})
+    _in_flight_urls.add(req.url)
     try:
+        raw_text, company = await _fetch_posting(req.url)
         return await asyncio.wait_for(
             _process_company(raw_text, "url", req.url, company_info=company), timeout=300,
         )
@@ -765,6 +774,8 @@ async def add_from_url(req: FromUrlRequest):
         raise HTTPException(status_code=504, detail="분석 시간이 초과되었습니다 (300초). 잠시 후 다시 시도해주세요.")
     except LLMAPIError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e))
+    finally:
+        _in_flight_urls.discard(req.url)
 
 
 @router.post("/api/companies/from-text")
