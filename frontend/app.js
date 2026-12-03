@@ -1321,8 +1321,10 @@ async function submitUrl() {
       body: JSON.stringify({ url }),
     });
     if (res.status === 409) {
-      setProgress(null);
       const { detail } = await res.json();
+      // 같은 URL이 이미 분석 중이면 새로 시작하지 않고 그 분석이 끝나기를 기다린다.
+      if (detail.in_progress) return recoverInterruptedUrl(url, '🔄 이미 분석 중인 공고입니다. 끝나면 이동합니다...');
+      setProgress(null);
       showToast(`이미 등록된 공고입니다 (${detail.name}). 해당 페이지로 이동합니다.`, 'error');
       navigate('detail', detail.slug);
       return;
@@ -1350,8 +1352,8 @@ async function submitUrl() {
 
 // 연결이 끊긴 URL 등록의 결과를 찾는다. 서버는 저장 후에 진행 건수를 줄이므로
 // 진행 건수가 0일 때 목록에 없으면 실제로 실패한 것이다.
-async function recoverInterruptedUrl(url) {
-  setProgress('🔄 연결이 끊겨 분석 결과를 확인하는 중...');
+async function recoverInterruptedUrl(url, msg = '🔄 연결이 끊겨 분석 결과를 확인하는 중...') {
+  setProgress(msg);
   try {
     for (let i = 0; i < 100; i++) {
       try {
