@@ -50,6 +50,12 @@ def _rows():
         return [dict(r) for r in conn.execute("SELECT * FROM company_info ORDER BY id")]
 
 
+def _patch_safe_get(fn):
+    """_safe_get은 호출기와 사이트 모듈이 각자 이름으로 쥐고 있어서 전부 바꿔야 효과가 난다."""
+    for module in (scraper, scraper.wanted, scraper.remember):
+        module._safe_get = fn
+
+
 def _versions(slug):
     with get_connection() as conn:
         return [dict(r) for r in conn.execute(
@@ -61,7 +67,7 @@ async def main():
     from routers import companies
     import storage
 
-    companies.capture_snapshot = lambda: LLMSnapshot("fake", "fake-light", "fake-high", "low")
+    companies.capture_snapshot = lambda: LLMSnapshot("claude", "fake-light", "fake-high", "low")
     companies.high_from_snapshot = lambda snap: (FakeLLM(), "fake-high")
     companies.light_from_snapshot = lambda snap: (FakeLLM(), "fake-light")
     companies.fetch_jobplanet_score = _fake_jobplanet
@@ -209,7 +215,7 @@ async def main():
         ]
         for url, name, error, level, message, detail in cases:
             records.clear()
-            scraper._safe_get = fail_company_page(error)
+            _patch_safe_get(fail_company_page(error))
             _fake_name["value"] = name
             rows_before = len(_rows())
             rec = await companies.add_from_url(companies.FromUrlRequest(url=f"{url}?case={name}"))  # 같은 주소 중복 등록(409) 회피
@@ -222,7 +228,7 @@ async def main():
             else:
                 assert detail in hit[0].getMessage(), hit[0].getMessage()
     finally:
-        scraper._safe_get = original_get
+        _patch_safe_get(original_get)
         logging.getLogger("services.scraper").removeHandler(handler)
     print("7. 기업 페이지 수집 실패: 등록 성공, 행 없음, 접속 실패는 경고·예상 밖 오류는 호출 경로 포함 오류로 회사 번호와 함께 기록")
 
