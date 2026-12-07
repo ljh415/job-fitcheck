@@ -11,7 +11,7 @@ ValueError를 raise해 프론트에서 텍스트 붙여넣기를 유도한다.
 """
 import httpx
 
-from . import generic, remember, wanted
+from . import generic, jumpit, remember, wanted
 # SSRFBlockedError·apply_company_page_values·format_revenue는 바깥에서 services.scraper.<이름>으로 쓴다
 from .common import (  # noqa: F401
     _HEADERS, SSRFBlockedError, _safe_get, apply_company_page_values, format_revenue,
@@ -40,6 +40,9 @@ async def fetch_url(url: str) -> tuple[str, dict | None]:
 
         if is_wanted_host(url):
             return await wanted.fetch(client, url, html)
+
+        if jumpit.is_jumpit_host(url):
+            return await jumpit.fetch(client, url, html)
 
         if "rememberapp.co.kr" in url:
             return await remember.fetch(client, url, html)

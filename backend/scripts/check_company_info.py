@@ -1,8 +1,8 @@
 """routers/companies.py의 회사 정보(company_info) 저장·삭제 연결 점검.
 
-수집(`scraper.fetch_url`)은 실제 원티드·리멤버 페이지로 하고, 추출·본문 생성·잡플래닛·
+수집(`scraper.fetch_url`)은 실제 원티드·리멤버·점핏 페이지로 하고, 추출·본문 생성·잡플래닛·
 알림·RAG 재색인은 가짜로 대신한다(LLM 호출 없음, 비용 없음). 임시 데이터 폴더·임시 DB에서만
-돌아 실제 data/는 건드리지 않는다. 아래 두 공고 주소가 사라지면 다른 공고 주소로 바꾼다.
+돌아 실제 data/는 건드리지 않는다. 아래 공고 주소가 사라지면 다른 공고 주소로 바꾼다.
 
 실행: backend/에서 `python3 -m scripts.check_company_info`
 """
@@ -18,6 +18,7 @@ from services.jobplanet import JobplanetResult
 
 WANTED_URL = "https://www.wanted.co.kr/wd/395754"
 REMEMBER_URL = "https://career.rememberapp.co.kr/job/posting/328761"
+JUMPIT_URL = "https://jumpit.saramin.co.kr/position/55666066"
 WANTED_QUERIES = {"companyInfo", "companySummary", "companyHire", "companyBanner"}
 
 _fake_name = {"value": ""}  # 시나리오마다 추출 결과의 회사명을 바꿔 slug가 겹치지 않게 한다
@@ -52,7 +53,7 @@ def _rows():
 
 def _patch_safe_get(fn):
     """_safe_get은 호출기와 사이트 모듈이 각자 이름으로 쥐고 있어서 전부 바꿔야 효과가 난다."""
-    for module in (scraper, scraper.wanted, scraper.remember):
+    for module in (scraper, scraper.wanted, scraper.remember, scraper.jumpit):
         module._safe_get = fn
 
 
@@ -211,6 +212,7 @@ async def main():
         cases = [
             (WANTED_URL, "시험실패원티드", httpx.ConnectError("연결 흉내"), logging.WARNING, "원티드 기업 페이지 수집 실패", "ConnectError"),
             (REMEMBER_URL, "시험실패리멤버", httpx.ConnectError("연결 흉내"), logging.WARNING, "리멤버 기업 페이지 수집 실패", "ConnectError"),
+            (JUMPIT_URL, "시험실패점핏", httpx.ConnectError("연결 흉내"), logging.WARNING, "점핏 기업 페이지 수집 실패", "ConnectError"),
             (WANTED_URL, "시험예상밖", RuntimeError("코드 결함 흉내"), logging.ERROR, "원티드 기업 페이지 수집 중 예상 못 한 오류", "RuntimeError"),
         ]
         for url, name, error, level, message, detail in cases:
@@ -440,6 +442,34 @@ async def main():
     finally:
         scraper.fetch_url = orig_fetch
     print("12. 재분석: URL 등록 공고는 사이트에서 다시 받아 새 원문 버전·회사 정보(id 유지) 갱신, 같은 내용은 행 추가 없음, 받기 실패·기업 페이지 실패는 502로 기존 값 보존, 텍스트 등록 공고는 사이트를 부르지 않음")
+
+    # 16. 점핏 공고 등록 → 행 1개(source=jumpit, 키=회사 일련번호), 회사 객체 원본과 공고 회사 부분 보관, 평가용 컬럼이 원본과 일치
+    _fake_name["value"] = "시험점핏"
+    rows_before = len(_rows())
+    rec = await companies.add_from_url(companies.FromUrlRequest(url=JUMPIT_URL))
+    rows = _rows()
+    assert len(rows) == rows_before + 1, rows
+    row = rows[-1]
+    payload = json.loads(row["company_payload"])
+    posting_company = json.loads(row["posting_company_payload"])
+    assert row["source"] == "jumpit"
+    assert row["source_company_id"] == posting_company["serialNumber"] == payload["serialNumber"], row
+    assert row["source_url"] == f"https://jumpit.saramin.co.kr/company/{posting_company['encodedSerialNumber']}", row
+    assert {"employeeSummary", "salary", "financial", "investment"} <= set(payload), list(payload)
+    assert set(posting_company) == {"serialNumber", "encodedSerialNumber", "companyName", "companyUrl",
+                                    "establishDate", "establishPeriod", "workingPlaces", "tags"}, list(posting_company)
+    summary = payload["employeeSummary"]
+    month, total = [(n, t) for n, t in zip(summary["names"], summary["totalCounts"]) if t][-1]
+    assert row["employee_count"] == f"{total:,}명 (20{month} 기준)", row
+    assert row["revenue_won"] == payload["financial"]["sales"] and row["revenue_as_of"] == payload["financial"]["updatedAt"], row
+    assert row["company_name"] == payload["companyName"], row
+    assert all(row[c] is None for c in ("listing_status", "funding_total")), row
+    fm = rec.frontmatter
+    assert fm.company_name == payload["companyName"] and rec.slug.startswith(payload["companyName"]), (fm.company_name, rec.slug)
+    assert fm.employee_count == row["employee_count"], fm.employee_count
+    assert fm.revenue_status == scraper.format_revenue(row["revenue_won"], row["revenue_as_of"]), fm.revenue_status
+    assert row["display_name"] == "시험점핏", row["display_name"]
+    print("16. 점핏 등록: 행 1개(키=회사 일련번호), 회사 객체·공고 회사 부분 보관, 임직원 수·매출·기준월이 원본과 일치, 사이트 값이 AI 값을 덮어쓰고 AI 이름은 별칭으로 저장")
 
 
 
