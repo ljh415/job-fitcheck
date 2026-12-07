@@ -30,7 +30,7 @@ async def fetch_url(url: str) -> tuple[str, dict | None]:
     반환은 (원문 글자, 회사 정보). 회사 정보는 기업 페이지 수집에 성공한 원티드·리멤버
     공고만 있고 나머지는 None이다. 회사 정보 키: source, source_company_id,
     source_url(기업 페이지 주소), company_payload(기업 페이지 원본),
-    posting_company_payload(리멤버 공고 페이지의 회사 부분, 원티드는 None),
+    posting_company_payload(공고 페이지의 회사 부분 — 리멤버는 chips·company·organization, 원티드는 사업자번호를 담은 회사 객체),
     employee_count·revenue_won·revenue_as_of·listing_status(원티드·리멤버),
     funding_stage·funding_total(리멤버만)은 원본에서 뽑은 평가용 값, 모르면 None.
 

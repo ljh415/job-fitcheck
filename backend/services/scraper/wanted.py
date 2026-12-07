@@ -17,7 +17,7 @@ def is_wanted_host(url: str) -> bool:
     return host in ("wanted.co.kr", "wntd.co") or host.endswith(".wanted.co.kr")
 
 
-def _parse_wanted(html: str) -> tuple[str | None, int | None]:
+def _parse_wanted(html: str) -> tuple[str | None, int | None, dict | None]:
     """원티드 페이지의 __NEXT_DATA__ JSON에서 공고 정보를 추출.
 
     Wanted는 pageProps 구조가 바뀐 이력이 있음:
@@ -26,11 +26,12 @@ def _parse_wanted(html: str) -> tuple[str | None, int | None]:
     두 경로를 모두 시도한다.
 
     Returns:
-        (공고 텍스트 | None, company_id | None)
+        (공고 텍스트 | None, company_id | None, 공고 페이지의 회사 객체 | None).
+        회사 객체에는 사업자번호(registration_number)가 들어 있다.
     """
     match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
     if not match:
-        return None, None
+        return None, None, None
     try:
         data = json.loads(match.group(1))
         page_props = data.get("props", {}).get("pageProps", {})
@@ -41,7 +42,7 @@ def _parse_wanted(html: str) -> tuple[str | None, int | None]:
         if not job:
             job = page_props.get("job") or {}
         if not job:
-            return None, None
+            return None, None, None
 
         # 현재 구조에서 회사 정보
         company = job.get("company", {})
@@ -85,10 +86,10 @@ def _parse_wanted(html: str) -> tuple[str | None, int | None]:
             f"산업군: {company.get('industry_name', '')}",
         ]
         text = "\n".join(p for p in parts if p.split(": ", 1)[-1].strip())
-        return text or None, company_id
+        return text or None, company_id, company or None
     except (json.JSONDecodeError, KeyError) as e:
         logger.warning("원티드 공고 데이터 해석 실패 — 사이트 구조가 바뀌었을 수 있음: %s: %s", type(e).__name__, e)
-        return None, None
+        return None, None, None
 
 
 async def _fetch_wanted_company(client: httpx.AsyncClient, company_id: int) -> tuple[str, dict] | None:
@@ -213,7 +214,7 @@ async def fetch(client: httpx.AsyncClient, url: str, html: str) -> tuple[str, di
     # 실제 요건과 무관한 분석·적합도 평가가 생성된다(/company/{id} URL로 등록하면
     # 회사 소개 텍스트가 공고인 것처럼 분석된다). 원티드
     # 도메인이 확인되면 구조화 파싱 실패 시 바로 명확히 거부한다.
-    text, company_id = _parse_wanted(html)
+    text, company_id, posting_company = _parse_wanted(html)
     if text:
         company = None
         if company_id:
@@ -225,7 +226,7 @@ async def fetch(client: httpx.AsyncClient, url: str, html: str) -> tuple[str, di
                     "source_company_id": str(company_id),
                     "source_url": f"https://www.wanted.co.kr/company/{company_id}",
                     "company_payload": extra[1],
-                    "posting_company_payload": None,
+                    "posting_company_payload": posting_company,
                     **_wanted_eval_columns(extra[1]),
                 }
         else:

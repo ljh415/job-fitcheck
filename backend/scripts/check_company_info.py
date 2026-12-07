@@ -9,6 +9,7 @@
 import asyncio
 import json
 import pathlib
+import re
 import tempfile
 
 from config import settings
@@ -76,7 +77,7 @@ async def main():
     companies.send_notification = _noop_notify
     companies.trigger_reindex_background = lambda: None
 
-    # 1. 원티드 공고 등록 → 행 1개, 기업 페이지 원본 보관, 공고 payload 없음, 평가용 컬럼 비어 있음
+    # 1. 원티드 공고 등록 → 행 1개, 기업 페이지 원본 보관, 공고 페이지의 회사 객체(사업자번호 포함) 보관, 평가용 컬럼 비어 있음
     _fake_name["value"] = "시험원티드"
     rec = await companies.add_from_url(companies.FromUrlRequest(url=WANTED_URL))
     wanted_slug = rec.slug
@@ -86,7 +87,9 @@ async def main():
     assert row["source"] == "wanted"
     assert row["source_url"] == f"https://www.wanted.co.kr/company/{row['source_company_id']}"
     assert set(json.loads(row["company_payload"])) == WANTED_QUERIES
-    assert row["posting_company_payload"] is None
+    posting_company = json.loads(row["posting_company_payload"])
+    assert str(posting_company["company_id"]) == row["source_company_id"], posting_company
+    assert re.fullmatch(r"\d{10}", posting_company["registration_number"]), posting_company.get("registration_number")
     summary = json.loads(row["company_payload"])["companySummary"]
     assert row["employee_count"] == f"{summary['employee']['total']:,}명 (국민연금 기준)", row
     assert row["revenue_won"] == summary["sales"]["total"], row
@@ -104,7 +107,7 @@ async def main():
     assert _jp_names[-1] == wanted_name, _jp_names
     assert "시험원티드" in _jp_known[-1], _jp_known[-1]  # 덮어쓰기 전 AI 이름이 아는 이름으로 같이 넘어감
     assert row["display_name"] == "시험원티드", row["display_name"]
-    print("1. 원티드 등록: 행 1개, 기업 payload 4항목, 공고 payload 없음, 임직원·매출·기준일이 원본과 일치, 사이트 값이 AI 값을 덮어쓰고 AI 이름은 별칭으로 저장")
+    print("1. 원티드 등록: 행 1개, 기업 payload 4항목, 공고 회사 객체의 사업자번호 10자리, 임직원·매출·기준일이 원본과 일치, 사이트 값이 AI 값을 덮어쓰고 AI 이름은 별칭으로 저장")
 
     # 2. 리멤버 공고 등록 → 공고 페이지 회사 부분까지 보관
     _fake_name["value"] = "시험리멤버"
