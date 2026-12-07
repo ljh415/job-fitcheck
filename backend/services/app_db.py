@@ -406,6 +406,12 @@ def _clean_alias(name: str | None) -> str:
     return unicodedata.normalize("NFC", name or "").replace(ALIAS_SEP, "/").strip()
 
 
+def etc_company_key(company_name: str | None) -> str:
+    """기업 페이지가 없는 공고(source='etc')의 회사 정보 줄 키. LLM이 뽑은 회사명의 한글 자모 조합 방식·
+    앞뒤 공백·영문 대소문자를 통일한다. 빈 문자열이면 키를 못 만든 것이다."""
+    return _clean_alias(company_name).lower()
+
+
 def merge_company_aliases(
     existing: str | None, new_names: list[str | None] | None, company_name: str | None,
 ) -> str | None:
@@ -511,11 +517,12 @@ def record_raw_version(slug: str, raw_text: str, company_info_id: int | None = N
 
 
 def latest_raw_version(slug: str) -> dict | None:
-    """공고(slug)의 가장 최근 원문 버전 행(company_info_id만). 없으면 None."""
+    """공고(slug)의 가장 최근 원문 버전 행(company_info_id와 그 회사 정보 줄의 source). 없으면 None."""
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT company_info_id FROM posting_raw_versions "
-            "WHERE slug = ? ORDER BY id DESC LIMIT 1",
+            "SELECT v.company_info_id, c.source FROM posting_raw_versions v "
+            "LEFT JOIN company_info c ON c.id = v.company_info_id "
+            "WHERE v.slug = ? ORDER BY v.id DESC LIMIT 1",
             (slug,),
         ).fetchone()
         return dict(row) if row else None

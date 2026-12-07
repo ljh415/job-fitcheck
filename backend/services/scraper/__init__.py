@@ -19,6 +19,11 @@ from .common import (  # noqa: F401
 from .wanted import is_wanted_host
 
 
+def has_platform_scraper(url: str) -> bool:
+    """전용 스크래퍼(원티드·점핏·리멤버)가 맡는 주소인가. 아니면 일반 사이트(etc)다."""
+    return is_wanted_host(url) or jumpit.is_jumpit_host(url) or "rememberapp.co.kr" in url
+
+
 async def fetch_url(url: str) -> tuple[str, dict | None]:
     """URL에서 채용공고 텍스트와 회사 정보를 추출한다.
 

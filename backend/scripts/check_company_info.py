@@ -19,6 +19,7 @@ from services.jobplanet import JobplanetResult
 WANTED_URL = "https://www.wanted.co.kr/wd/395754"
 REMEMBER_URL = "https://career.rememberapp.co.kr/job/posting/328761"
 JUMPIT_URL = "https://jumpit.saramin.co.kr/position/55666066"
+ETC_URLS = ["https://ex-em.career.greetinghr.com/ko/o/159696", "https://toss.im/career/job-detail?job_id=7986152003"]
 WANTED_QUERIES = {"companyInfo", "companySummary", "companyHire", "companyBanner"}
 
 _fake_name = {"value": ""}  # 시나리오마다 추출 결과의 회사명을 바꿔 slug가 겹치지 않게 한다
@@ -471,6 +472,31 @@ async def main():
     assert row["display_name"] == "시험점핏", row["display_name"]
     print("16. 점핏 등록: 행 1개(키=회사 일련번호), 회사 객체·공고 회사 부분 보관, 임직원 수·매출·기준월이 원본과 일치, 사이트 값이 AI 값을 덮어쓰고 AI 이름은 별칭으로 저장")
 
+
+    # 17. 그 외 사이트(etc) 공고 등록 → 줄 1개(source=etc, 키=정규화한 LLM 회사명), 같은 회사의 다른 공고는 같은 줄에 연결,
+    #     재분석은 502 없이 통과, 회사명이 빈 재분석은 줄을 안 늘리고 기존 연결을 유지
+    _fake_name["value"] = " 시험ETC회사 "
+    rows_before = len(_rows())
+    rec_a = await companies.add_from_url(companies.FromUrlRequest(url=ETC_URLS[0]))
+    rows = _rows()
+    assert len(rows) == rows_before + 1, rows
+    row = rows[-1]
+    assert (row["source"], row["source_company_id"]) == ("etc", "시험etc회사"), row
+    assert row["company_name"].strip() == "시험ETC회사", row
+    assert row["source_url"] == ETC_URLS[0] and row["company_payload"] is None and row["posting_company_payload"] is None, row
+    assert all(row[c] is None for c in ("employee_count", "revenue_won", "revenue_as_of", "listing_status", "funding_stage", "funding_total")), row
+    assert _versions(rec_a.slug)[-1]["company_info_id"] == row["id"]
+    rec_b = await companies.add_from_url(companies.FromUrlRequest(url=ETC_URLS[1]))
+    assert len(_rows()) == rows_before + 1 and rec_b.slug != rec_a.slug
+    assert _versions(rec_b.slug)[-1]["company_info_id"] == row["id"]
+    await companies.refill_company(rec_a.slug)  # 기업 페이지가 원래 없는 공고라 502가 나면 안 된다
+    assert len(_rows()) == rows_before + 1 and _versions(rec_a.slug)[-1]["company_info_id"] == row["id"]
+    _fake_name["value"] = ""  # 회사명이 비어도 이전 연결을 유지하고 줄을 늘리지 않는다
+    await companies.refill_company(rec_a.slug)
+    assert len(_rows()) == rows_before + 1 and _versions(rec_a.slug)[-1]["company_info_id"] == row["id"]
+    # 전용 스크래퍼 사이트는 기업 페이지 수집이 실패해도 etc 줄이 생기지 않는다(시나리오 7이 확인)
+    assert not scraper.has_platform_scraper(ETC_URLS[0]) and scraper.has_platform_scraper(JUMPIT_URL)
+    print("17. etc 등록: 줄 1개(키=정규화한 회사명, payload·평가값 없음), 같은 회사 다른 공고는 같은 줄 연결, 재분석 통과, 빈 회사명 재분석은 연결 유지")
 
 
 def check_company_name_migration():
