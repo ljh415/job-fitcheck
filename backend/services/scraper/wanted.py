@@ -6,7 +6,9 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .common import _MAX_TEXT_CHARS, _clean_rich_text, _error_summary, _listing_label, _log_url, _safe_get
+from .common import (
+    _MAX_TEXT_CHARS, _clean_rich_text, _error_summary, _listing_label, _log_url, _safe_get, business_no,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -223,10 +225,10 @@ async def fetch(client: httpx.AsyncClient, url: str, html: str) -> tuple[str, di
                 text = text + "\n\n" + extra[0]
                 company = {
                     "source": "wanted",
-                    "source_company_id": str(company_id),
                     "source_url": f"https://www.wanted.co.kr/company/{company_id}",
                     "company_payload": extra[1],
                     "posting_company_payload": posting_company,
+                    "business_no": business_no((posting_company or {}).get("registration_number")),
                     **_wanted_eval_columns(extra[1]),
                 }
         else:

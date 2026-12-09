@@ -151,6 +151,12 @@ _COMPANY_PAGE_FIELDS = (
 )
 
 
+def business_no(value) -> str | None:
+    """사업자번호 값에서 숫자만 남기고, 정확히 10자리일 때만 돌려준다(하이픈 유무가 사이트마다 다르다)."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    return digits if len(digits) == 10 else None
+
+
 def format_revenue(revenue_won: int | None, revenue_as_of: str | None) -> str | None:
     """매출 금액(원)을 "82.9억원 (2024-12-31 기준)"으로 만든다 — 억 단위 소수점 한 자리 사사오입,
     기준일이 날짜 모양이 아니면 괄호를 생략한다. 금액이 없거나 반올림하면 0.0억이 되는 작은

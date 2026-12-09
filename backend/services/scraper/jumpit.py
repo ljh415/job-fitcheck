@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .common import _MAX_TEXT_CHARS, _error_summary, _log_url, _safe_get
+from .common import _MAX_TEXT_CHARS, _error_summary, _log_url, _safe_get, business_no
 
 logger = logging.getLogger(__name__)
 
@@ -238,10 +238,10 @@ async def fetch(client: httpx.AsyncClient, url: str, html: str) -> tuple[str, di
                 text = text + "\n\n" + extra[0]
                 company = {
                     "source": "jumpit",
-                    "source_company_id": str(serial),
                     "source_url": f"https://jumpit.saramin.co.kr/company/{encoded}",
                     "company_payload": extra[1],
                     "posting_company_payload": _posting_company(posting),
+                    "business_no": business_no(serial),
                     **_jumpit_eval_columns(extra[1]),
                 }
         else:

@@ -5,7 +5,7 @@ import re
 
 import httpx
 
-from .common import _MAX_TEXT_CHARS, _clean_rich_text, _error_summary, _log_url, _safe_get
+from .common import _MAX_TEXT_CHARS, _clean_rich_text, _error_summary, _log_url, _safe_get, business_no
 
 logger = logging.getLogger(__name__)
 
@@ -222,10 +222,10 @@ async def fetch(client: httpx.AsyncClient, url: str, html: str) -> tuple[str, di
                 posting_company = _remember_posting_company(html)
                 company = {
                     "source": "remember",
-                    "source_company_id": str(company_id),
                     "source_url": f"https://career.rememberapp.co.kr/job/company/{company_id}",
                     "company_payload": extra[1],
                     "posting_company_payload": posting_company,
+                    "business_no": business_no(extra[1].get("businessCode")),
                     **_remember_eval_columns(extra[1], posting_company),
                 }
         else:

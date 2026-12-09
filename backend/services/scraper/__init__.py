@@ -12,9 +12,9 @@ ValueError를 raise해 프론트에서 텍스트 붙여넣기를 유도한다.
 import httpx
 
 from . import generic, jumpit, remember, wanted
-# SSRFBlockedError·apply_company_page_values·format_revenue는 바깥에서 services.scraper.<이름>으로 쓴다
+# SSRFBlockedError·apply_company_page_values·business_no·format_revenue는 바깥에서 services.scraper.<이름>으로 쓴다
 from .common import (  # noqa: F401
-    _HEADERS, SSRFBlockedError, _safe_get, apply_company_page_values, format_revenue,
+    _HEADERS, SSRFBlockedError, _safe_get, apply_company_page_values, business_no, format_revenue,
 )
 from .wanted import is_wanted_host
 
@@ -28,11 +28,13 @@ async def fetch_url(url: str) -> tuple[str, dict | None]:
     """URL에서 채용공고 텍스트와 회사 정보를 추출한다.
 
     반환은 (원문 글자, 회사 정보). 회사 정보는 기업 페이지 수집에 성공한 원티드·리멤버
-    공고만 있고 나머지는 None이다. 회사 정보 키: source, source_company_id,
+    공고만 있고 나머지는 None이다. 회사 정보 키: source,
     source_url(기업 페이지 주소), company_payload(기업 페이지 원본),
     posting_company_payload(공고 페이지의 회사 부분 — 리멤버는 chips·company·organization, 원티드는 사업자번호를 담은 회사 객체),
     employee_count·revenue_won·revenue_as_of·listing_status(원티드·리멤버),
     funding_stage·funding_total(리멤버만)은 원본에서 뽑은 평가용 값, 모르면 None.
+    business_no는 사업자번호(숫자 10자리, 모르면 None) — 원티드는 공고 페이지의 회사 객체,
+    리멤버는 기업 페이지 원본, 점핏은 공고의 회사 일련번호에서 온다.
 
     Raises:
         ValueError: JS 렌더링이 필요해 스크래핑이 불가능한 사이트
