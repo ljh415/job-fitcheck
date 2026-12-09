@@ -13,13 +13,11 @@ import logging
 import time
 
 from config import settings
-from services import app_db, nps, nps_csv
+from services import app_db, nps, nps_csv, pension_file
 
 logger = logging.getLogger(__name__)
 
-MONTHS_STATUS = "months_status"
-FAILED = "failed"
-API_LIMITED = "api_limited"
+MONTHS_STATUS, FAILED, API_LIMITED = nps.MONTHS_STATUS, nps.MONTHS_FAILED, nps.MONTHS_API_LIMITED
 _ATTEMPTS = 5
 _RETRY_WAIT_SECONDS = 10
 
@@ -95,6 +93,7 @@ def fill_months(row: dict, lookup=nps.lookup_names, wait=time.sleep) -> str:
 async def _fill_months_task(row: dict) -> None:
     try:
         await asyncio.to_thread(fill_months, row)
+        await asyncio.to_thread(pension_file.apply_company, row["id"])  # 12개월이 나중에 도착하므로 공고 파일도 이때 다시 치환한다
     except Exception:
         logger.exception("국민연금 12개월 채우기 실패 (company_info=%s)", row["id"])
     finally:

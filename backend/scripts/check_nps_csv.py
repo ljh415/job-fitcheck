@@ -125,7 +125,7 @@ def main(tmp):
                                        posting_company_payload=None, company_name="국민연금없음", employee_count="51-300명")
     write_csv(csv11, "2026-11", [("주식회사마키나락스", "441860", 190, 5, 1), ("이미최신", "111112", 55, 0, 0)])
     summary = nps_csv.update_all(csv11)
-    assert summary == {"month": "202611", "total": 3, "updated": 1, "unchanged": 1, "not_found": 1}, summary
+    assert summary == {"month": "202611", "total": 3, "updated": 1, "unchanged": 1, "not_found": 1, "files_updated": 0}, summary
     with app_db.get_connection() as conn:
         rows = {r["id"]: dict(r) for r in conn.execute("SELECT id, employee_count, nps_data FROM company_info")}
     assert rows[a]["employee_count"] == "190명 (국민연금 기준 2026-11)" and rows[b]["employee_count"] == "100명 (국민연금 기준 2026-10)"

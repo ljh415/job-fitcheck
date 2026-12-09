@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from config import settings
-from services import app_db, nps
+from services import app_db, nps, pension_file
 
 logger = logging.getLogger(__name__)
 
@@ -149,12 +149,14 @@ def update_all(csv_path) -> dict:
     except Exception as e:
         _log({"result": "failed", "reason": "CSV 파일 없음" if isinstance(e, FileNotFoundError) else "CSV 읽기 실패", "file": csv_path.name})
         raise
-    counts = Counter()
+    counts, updated_ids = Counter(), []
     for company_info_id, data in rows:
         status = append_month(data, month, index)
         counts[status] += 1
         if status == "updated":
             app_db.set_nps_data(company_info_id, data, nps.employee_count_text(data))
-    summary = {"month": month, "total": len(rows), "updated": counts["updated"], "unchanged": counts["unchanged"], "not_found": counts["not_found"]}
+            updated_ids.append(company_info_id)
+    files = sum(pension_file.apply_company(i) for i in updated_ids)  # 값이 바뀐 회사의 연결된 공고 파일도 치환한다
+    summary = {"month": month, "total": len(rows), "updated": counts["updated"], "unchanged": counts["unchanged"], "not_found": counts["not_found"], "files_updated": files}
     _log({"result": "ok", "file": csv_path.name, **summary})
     return summary

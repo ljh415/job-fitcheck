@@ -2,6 +2,8 @@
 
 실행: backend/에서 `python3 -m scripts.check_pension_file`
 """
+import asyncio
+import csv
 import os
 import pathlib
 import tempfile
@@ -10,7 +12,8 @@ import storage
 from config import settings
 from models import CompanyFrontmatter
 from scripts.check_nps import FakeApi, rows_for
-from services import app_db, nps, nps_fill, pension_file
+from routers import companies as companies_router
+from services import app_db, company_link, nps, nps_csv, nps_fill, pension_file
 
 BODY = """# 회사
 
@@ -96,6 +99,69 @@ def main():
     meta = next(c for c in storage.list_companies() if c.slug == "가__a")
     assert meta.frontmatter.status == "지원" and meta.frontmatter.fit_score == 70 and meta.frontmatter.employee_count.startswith("68명")
     print("6. 지원 상태·점수는 그대로이고 목록(캐시)에 새 값이 보인다")
+
+    # 7. 회사 행에 연결된 공고 찾기: 공고마다 최신 원문 버전의 연결만 본다
+    ci7 = post("마__a", "마마마", "7777777777")
+    post("마__b", "마마마", "7777777777")
+    post("마__c", "마마마", "7777777777")
+    other = app_db.upsert_company_info("9999999999", "wanted", "u", None, None, company_name="다른회사")
+    app_db.record_raw_version("마__c", "재분석", other)
+    assert app_db.list_slugs_for_company(ci7) == ["마__a", "마__b"]
+    print("7. 회사 행에 연결된 공고는 공고마다 최신 원문 버전 기준으로 찾는다(다른 행으로 옮겨진 공고는 제외)")
+
+    # 8. 회사 단위 치환: 연결된 모든 공고 파일이 바뀌고, 다시 하면 0
+    with_pension(ci7, "마마마", "777777", members=40)
+    assert pension_file.apply_company(ci7) == 2 and pension_file.apply_company(ci7) == 0
+    assert all(storage.read_company(x).frontmatter.employee_count.startswith("40명") for x in ("마__a", "마__b"))
+    assert storage.read_company("마__c").frontmatter.employee_count == "60명 (2026.09 기준)"
+    print("8. 회사 단위 치환: 연결된 공고 파일을 모두 바꾸고 다시 돌리면 바뀐 게 없다")
+
+    # 9. 월간 갱신: 값이 바뀐 회사의 연결된 공고 파일도 같이 치환된다
+    csv_path = settings.data_dir / "nps_202611.csv"
+    with open(csv_path, "w", encoding="cp949", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["자료생성년월", "사업장명", "사업자등록번호", "사업장가입상태코드 1 등록 2 탈퇴", "가입자수", "신규취득자수", "상실가입자수"])
+        w.writerow(["2026-11", "마마마", "777777", "1", 45, 6, 1])
+    summary = nps_csv.update_all(csv_path)
+    assert summary["files_updated"] == 2, summary
+    a9 = storage.read_company("마__a").frontmatter
+    assert a9.employee_count == "45명 (국민연금 기준 2026-11)" and a9.pension["base_month"] == "202611", a9.pension
+    print("9. 월간 갱신이 값이 바뀐 회사의 연결된 공고 파일을 치환하고 결과에 files_updated가 남는다")
+
+    # 10. etc 이름 연결: 연결·새 행 생성 직후 그 공고 파일이 치환된다
+    post("사__a", "사사사")
+    got = company_link.link_etc_postings(lookup=lambda names: nps.lookup_names(names, None, call=FakeApi(rows_for("사사사", "444444", months=14), members=lambda r: 21)))
+    assert got["created"] == 1, got
+    assert storage.read_company("사__a").frontmatter.employee_count == "21명 (국민연금 기준 2026-10)"
+    print("10. etc 공고를 이름으로 연결하면 그 공고 파일이 바로 치환된다")
+
+    # 11. 12개월 백그라운드 채우기가 끝나면 공고 파일이 12개월로 치환된다(표시가 있던 상태에서)
+    ci11 = post("아__a", "아아아", "8888888888")
+    data = with_pension(ci11, "아아아", "888888", months=3)
+    data["months_status"] = nps_fill.FAILED
+    app_db.set_nps_data(ci11, data, None)
+    pension_file.apply_company(ci11)
+    assert len(storage.read_company("아__a").frontmatter.pension["months"]) == 3 and storage.read_company("아__a").frontmatter.pension["months_status"] == "failed"
+    original = nps_fill.fill_months
+    nps_fill.fill_months = lambda row, **kw: with_pension(ci11, "아아아", "888888", members=50)
+    try:
+        asyncio.run(nps_fill._fill_months_task(app_db.get_company_row(ci11)))
+    finally:
+        nps_fill.fill_months = original
+    p11 = storage.read_company("아__a").frontmatter.pension
+    assert len(p11["months"]) == 12 and "months_status" not in p11
+    print("11. 12개월 채우기가 끝나면 공고 파일이 12개월로 바뀌고 '못 받음' 표시가 사라진다")
+
+    # 12. 등록 흐름 도우미: 치환되면 파일을 다시 읽어 돌려주고, 연결 없음·파일 없음은 받은 값을 그대로 돌려준다
+    rec = storage.read_company("가__a")
+    out = asyncio.run(companies_router._refresh_pension("나__a", storage.read_company("나__a")))
+    assert out.frontmatter.employee_count == "60명 (2026.09 기준)"
+    ci12 = post("자__a", "자자자", "1212121212")
+    with_pension(ci12, "자자자", "121212", members=77)
+    out = asyncio.run(companies_router._refresh_pension("자__a", storage.read_company("자__a")))
+    assert out.frontmatter.employee_count == "77명 (국민연금 기준 2026-10)" and out.frontmatter.pension["base_month"] == "202610"
+    assert asyncio.run(companies_router._refresh_pension("없는공고", rec)) is rec
+    print("12. 등록 흐름 도우미: 치환된 파일을 다시 읽어 돌려주고, 연결 없음·파일 없음은 받은 값 그대로")
 
 
 with tempfile.TemporaryDirectory() as tmp:

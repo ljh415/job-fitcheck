@@ -10,7 +10,6 @@ import re
 
 import storage
 from services import app_db, nps
-from services.nps_fill import MONTHS_STATUS
 
 logger = logging.getLogger(__name__)
 
@@ -25,8 +24,8 @@ def _pension_field(nps_data: dict) -> dict | None:
     if not months:
         return None
     field = {"source": "국민연금", "base_month": months[0]["ym"], "months": months}
-    if nps_data.get(MONTHS_STATUS):
-        field[MONTHS_STATUS] = nps_data[MONTHS_STATUS]
+    if nps_data.get(nps.MONTHS_STATUS):
+        field[nps.MONTHS_STATUS] = nps_data[nps.MONTHS_STATUS]
     return field
 
 
@@ -53,3 +52,15 @@ def apply(slug: str) -> str:
         return "unchanged"
     storage.write_company(slug, fm, body, touch_updated_at=False)
     return "updated"
+
+
+def apply_company(company_info_id: int) -> int:
+    """그 회사 행에 연결된 모든 공고(공고마다 최신 원문 버전 기준)의 파일을 치환하고, 바뀐 파일 수를 돌려준다.
+    한 공고가 실패해도 나머지는 계속한다."""
+    changed = 0
+    for slug in app_db.list_slugs_for_company(company_info_id):
+        try:
+            changed += apply(slug) == "updated"
+        except Exception:
+            logger.warning("공고 파일 국민연금 치환 실패 (slug=%s)", slug, exc_info=True)
+    return changed

@@ -27,6 +27,10 @@ _MAX_SEARCH_PAGES = 10   # 이름 검색이 수천 행인 회사(토스 등)에�
 _PAGE_ROWS = 100
 _MONTHS = 12
 _RETRIES = 3
+# nps_data 안의 12개월 수신 상태 표시(값은 services/nps_fill.py가 정하고 services/pension_file.py가 파일에 옮긴다)
+MONTHS_STATUS = "months_status"
+MONTHS_FAILED = "failed"            # 12개월 못 받음(재분석 때 다시 채운다)
+MONTHS_API_LIMITED = "api_limited"  # API가 준 만큼만(다시 조회하지 않는다)
 
 # 영문 약자 법인명은 국민연금에 한글로 등록돼 있다("SK온" → "에스케이온주식회사"). 영문 단어의 일부
 # (TVING의 TV)는 바꾸지 않도록 앞뒤가 영문자가 아닐 때만 바꾼다.

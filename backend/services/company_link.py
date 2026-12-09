@@ -7,9 +7,17 @@
 import logging
 
 import storage
-from services import app_db, nps, scraper
+from services import app_db, nps, pension_file, scraper
 
 logger = logging.getLogger(__name__)
+
+
+def _refresh_file(slug: str) -> None:
+    """연결한 공고의 파일에 국민연금 값을 치환한다. 실패해도 연결은 유지한다."""
+    try:
+        pension_file.apply(slug)
+    except Exception:
+        logger.warning("공고 파일 국민연금 치환 실패 (slug=%s)", slug, exc_info=True)
 
 
 def _names(frontmatter) -> list[str]:
@@ -63,6 +71,7 @@ def link_etc_postings(lookup=nps.lookup_names) -> dict:
             continue
         if targets:
             app_db.link_raw_version(version["id"], targets[0], names)
+            _refresh_file(version["slug"])
             counts["linked"] += 1
             continue
         try:
@@ -80,6 +89,7 @@ def link_etc_postings(lookup=nps.lookup_names) -> dict:
         target = _find_by_workplace(masked[:6], {nps.normalize_name(workplace)}, rows)
         if target is not None:
             app_db.link_raw_version(version["id"], target, [*names, workplace])
+            _refresh_file(version["slug"])
             counts["linked"] += 1
             continue
         if any(r["business_no"] == masked for r in rows):
@@ -91,6 +101,7 @@ def link_etc_postings(lookup=nps.lookup_names) -> dict:
             masked, "etc", fm.source_url or "", None, None, company_name=workplace, aliases=names)
         app_db.set_nps_data(company_info_id, data, nps.employee_count_text(data))
         app_db.link_raw_version(version["id"], company_info_id)
+        _refresh_file(version["slug"])
         counts["created"] += 1
     logger.info("etc 공고 연결: %s", counts)
     return counts

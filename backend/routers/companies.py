@@ -24,7 +24,7 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
 import prompts
-from services import company_analysis, nps_fill, scraper
+from services import company_analysis, nps_fill, pension_file, scraper
 import storage
 from config import get_notify_pref, get_weekly_summary_schedule, settings
 from export import save_backup_zip
@@ -721,6 +721,10 @@ async def _process_company(
         logger.warning("공고 원문 버전 저장 실패 (slug=%s): %s", slug, e)
     if company_info_id is not None:
         await nps_fill.on_registered(company_info_id, is_new_company)
+        # 국민연금 값을 공고 파일에 치환한다(재분석은 LLM이 본문을 새로 써서 사이트 값이 돌아오므로 맨 뒤에서 한다).
+        # 응답·알림이 치환된 값을 쓰도록 파일을 다시 읽는다.
+        record = await _refresh_pension(slug, record)
+        fm = record.frontmatter
     snapshot_fit_history(slug, fm.fit_score, fm.fit_label, profile_version_id_at_eval, raw_version_id)
 
     materials = build_fit_notification_materials(fm)
@@ -728,6 +732,16 @@ async def _process_company(
     # RAG(opt-in) 자동 재색인 — 공고 원문(.raw.txt)이 방금 바뀌었으니 백그라운드로 반영한다.
     # RAG가 꺼져 있으면 즉시 아무 일도 안 함(4번 "데이터 동기화" 항목).
     trigger_reindex_background()
+    return record
+
+
+async def _refresh_pension(slug: str, record: CompanyRecord) -> CompanyRecord:
+    """공고 파일에 국민연금 값을 치환하고 바뀌었으면 파일을 다시 읽어 돌려준다. 실패해도 등록은 계속한다."""
+    try:
+        if await asyncio.to_thread(pension_file.apply, slug) == "updated":
+            return storage.read_company(slug) or record
+    except Exception:
+        logger.warning("공고 파일 국민연금 치환 실패 (slug=%s)", slug, exc_info=True)
     return record
 
 

@@ -588,6 +588,17 @@ def latest_raw_version(slug: str) -> dict | None:
         return dict(row) if row else None
 
 
+def list_slugs_for_company(company_info_id: int) -> list[str]:
+    """그 회사 행에 연결된 공고(slug) 목록. 공고마다 가장 최근 원문 버전의 연결만 본다."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT slug FROM posting_raw_versions WHERE company_info_id = ? "
+            "AND id IN (SELECT MAX(id) FROM posting_raw_versions GROUP BY slug) ORDER BY slug",
+            (company_info_id,),
+        ).fetchall()
+    return [r["slug"] for r in rows]
+
+
 def delete_raw_versions_for_slug(slug: str) -> tuple[int, int]:
     """공고 삭제 시 그 공고의 원문 버전 행을 지우고, 그 행들이 가리키던 회사 정보 행 중 다른
     원문 버전 행이 더 이상 가리키지 않는 것만 지운다(회사 정보는 같은 회사의 다른 공고가 쓸 수
