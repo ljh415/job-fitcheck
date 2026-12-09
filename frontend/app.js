@@ -198,6 +198,7 @@ window.addEventListener('popstate', (e) => {
 // #app은 render()가 innerHTML만 교체할 뿐 엘리먼트 자체는 교체되지 않으므로
 // 뷰가 바뀌어도 리스너가 유지된다.
 document.getElementById('app').addEventListener('click', (e) => {
+  if (e.target.closest('[data-action="toggle-pension"]')) { togglePensionPanel(); return; }
   const pinBtn = e.target.closest('[data-action="toggle-pin"]');
   if (pinBtn) { togglePin(pinBtn.dataset.slug); return; }
   const noteArea = e.target.closest('[data-action="edit-version-note"]');
@@ -663,14 +664,19 @@ async function initDetail(slug) {
   // 메타 칩
   const chips = document.getElementById('meta-chips');
   if (chips) {
-    const items = [fm.stability && `안정성: ${escHtml(fm.stability)}`, escHtml(fm.location), escHtml(fm.employee_count)].filter(Boolean);
+    const items = [fm.stability && `안정성: ${escHtml(fm.stability)}`, escHtml(fm.location)].filter(Boolean);
+    const hasPension = !!(fm.pension && fm.pension.months && fm.pension.months.length);
+    const employeeChip = !fm.employee_count ? ''
+      : hasPension ? pensionChipHtml(fm)
+      : `<span class="chip">${escHtml(fm.employee_count)}</span>`;
     const statusSel = escHtml(fm.status);
-    chips.innerHTML = items.map(i => `<span class="chip">${i}</span>`).join('') +
+    chips.innerHTML = items.map(i => `<span class="chip">${i}</span>`).join('') + employeeChip +
       `<select class="status-select status-${statusSel}" data-slug="${escHtml(currentSlug)}" data-action="status-change">
         ${['미지원','지원','서류통과','인터뷰','최종','탈락','보류','지원마감'].map(s =>
           `<option value="${s}" ${fm.status === s ? 'selected' : ''}>${s}</option>`
         ).join('')}
       </select>`;
+    if (employeeChip && hasPension) initPensionPanel(fm.pension);
   }
 
   // 기업 현황 행(투자 단계·매출 등)
@@ -973,6 +979,124 @@ async function deleteCompany() {
     navigate('dashboard');
   } catch (e) {
     showToast('삭제 실패: ' + e.message, 'error');
+  }
+}
+
+/* ── 국민연금 고용현황(임직원 칩에 붙는 창) ─────────────────────────────── */
+// 공고 파일 머리말의 pension(월별 값·마커)을 그린다. 값은 서버가 company_info 기준으로 파일에 치환해 둔 것이다.
+const PENSION_NOTES = {
+  failed: () => '12개월치를 받지 못했습니다. 다음 재분석 때 다시 시도합니다.',
+  api_limited: (n) => `국민연금이 제공한 ${n}개월분만 있습니다.`,
+};
+const PENSION_W = 600, PENSION_H = 250, PENSION_L = 40, PENSION_R = 40, PENSION_T = 12, PENSION_B = 26;
+
+// 값이 4칸 눈금(0·최대/4·…·최대)으로 떨어지도록 최대값을 1·2·5·10 단위로 올려 잡는다.
+function pensionAxisMax(max) {
+  const raw = Math.max(max, 1) / 4;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = Math.max(1, [1, 2, 5, 10].map(m => m * pow).find(s => s >= raw));
+  return step * 4;
+}
+
+function pensionYm(ym) {
+  const d = String(ym).replace(/\D/g, '');
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}`;
+}
+
+function pensionNum(v) { return v === undefined || v === null ? '-' : String(Number(v)); }
+
+function pensionChartSvg(ms) {
+  const lMax = pensionAxisMax(Math.max(...ms.map(m => m.members || 0)));
+  const rMax = pensionAxisMax(Math.max(...ms.map(m => Math.max(m.acquired || 0, m.lost || 0))) * 1.6);
+  const iw = PENSION_W - PENSION_L - PENSION_R, ih = PENSION_H - PENSION_T - PENSION_B, step = iw / ms.length;
+  const x = i => PENSION_L + step * (i + 0.5);
+  const yl = v => PENSION_T + ih - (v / lMax) * ih;
+  const yr = v => PENSION_T + ih - (v / rMax) * ih;
+  const base = PENSION_T + ih;
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const y = yl(lMax * k / 4);
+    g += `<line class="pension-grid" x1="${PENSION_L}" x2="${PENSION_W - PENSION_R}" y1="${y}" y2="${y}"/>` +
+      `<text x="${PENSION_L - 6}" y="${y + 4}" text-anchor="end">${lMax * k / 4}</text>` +
+      `<text x="${PENSION_W - PENSION_R + 6}" y="${y + 4}">${rMax * k / 4}</text>`;
+  }
+  const bw = Math.min(10, step * 0.32);
+  ms.forEach((m, i) => {
+    g += `<rect class="pension-bar-in" x="${x(i) - bw - 1}" y="${yr(m.acquired || 0)}" width="${bw}" height="${base - yr(m.acquired || 0)}"/>` +
+      `<rect class="pension-bar-out" x="${x(i) + 1}" y="${yr(m.lost || 0)}" width="${bw}" height="${base - yr(m.lost || 0)}"/>`;
+    if (i % 2 === 0 || ms.length < 8) g += `<text x="${x(i)}" y="${PENSION_H - 8}" text-anchor="middle">${pensionYm(m.ym)}</text>`;
+  });
+  const pts = ms.map((m, i) => [i, m]).filter(([, m]) => m.members !== undefined && m.members !== null);
+  g += `<polyline class="pension-line" points="${pts.map(([i, m]) => `${x(i)},${yl(m.members)}`).join(' ')}"/>` +
+    pts.map(([i, m]) => `<circle class="pension-dot" cx="${x(i)}" cy="${yl(m.members)}" r="4"/>`).join('') +
+    `<line class="pension-cursor" y1="${PENSION_T}" y2="${base}" style="display:none"/>` +
+    `<circle class="pension-dot-on" r="5" style="display:none"/>`;
+  ms.forEach((m, i) => {
+    g += `<rect class="pension-hit" data-i="${i}" data-x="${x(i)}" data-cy="${yl(m.members || 0)}" x="${x(i) - step / 2}" y="${PENSION_T}" width="${step}" height="${ih}"/>`;
+  });
+  return `<svg class="pension-svg" viewBox="0 0 ${PENSION_W} ${PENSION_H}" width="100%">${g}</svg>`;
+}
+
+function pensionChipHtml(fm) {
+  const p = fm.pension, ms = p.months.slice().reverse();
+  const last = ms[ms.length - 1], prev = ms[ms.length - 2];
+  const pct = prev && prev.members > 0 && last.members != null ? (last.members - prev.members) / prev.members * 100 : null;
+  const month = `${Number(String(last.ym).slice(4, 6))}월`;
+  const kpi = (label, value, extra = '') =>
+    `<div class="pension-kpi"><div class="pension-kpi-label">${label}</div><div class="pension-kpi-value">${value}<span class="pension-kpi-extra">${extra}</span></div></div>`;
+  const noteFn = PENSION_NOTES[p.months_status];
+  const note = noteFn ? noteFn(ms.length) : '';
+  return `<span class="export-dropdown-wrap pension-wrap" id="pension-wrap">
+    <button type="button" class="chip chip-pension" data-action="toggle-pension" aria-expanded="false">${escHtml(fm.employee_count)} ▾</button>
+    <div class="export-dropdown-panel pension-panel hidden" id="pension-panel">
+      <div><b>고용현황</b> <span class="pension-sub">국민연금 · 기준 ${pensionYm(last.ym)}</span></div>
+      <div class="pension-kpis">
+        ${kpi(`${month} 가입자 수`, `${pensionNum(last.members)}명`, pct === null ? '' : `${pct >= 0 ? '▲ +' : '▼ '}${pct.toFixed(1)}%`)}
+        ${kpi(`${month} 입사자 수`, `${pensionNum(last.acquired)}명`)}
+        ${kpi(`${month} 퇴사자 수`, `${pensionNum(last.lost)}명`)}
+      </div>
+      <div class="pension-chart">${pensionChartSvg(ms)}<div class="pension-tip" style="display:none"></div></div>
+      <div class="pension-legend"><span><i class="pension-key-line"></i>가입자</span><span><i class="pension-key-in"></i>입사자</span><span><i class="pension-key-out"></i>퇴사자</span></div>
+      ${note ? `<div class="pension-note">${escHtml(note)}</div>` : ''}
+    </div></span>`;
+}
+
+// 창 안의 막대 위에 마우스를 올리면 그 달 값을 툴팁으로 보여준다.
+function initPensionPanel(pension) {
+  const panel = document.getElementById('pension-panel');
+  if (!panel) return;
+  const ms = pension.months.slice().reverse();
+  const tip = panel.querySelector('.pension-tip'), cursor = panel.querySelector('.pension-cursor'), dotOn = panel.querySelector('.pension-dot-on');
+  const hide = () => { tip.style.display = 'none'; cursor.style.display = 'none'; dotOn.style.display = 'none'; };
+  panel.addEventListener('mousemove', (e) => {
+    const hit = e.target.closest('.pension-hit');
+    if (!hit) { hide(); return; }
+    const m = ms[Number(hit.dataset.i)], x = Number(hit.dataset.x), cy = Number(hit.dataset.cy);
+    cursor.setAttribute('x1', x); cursor.setAttribute('x2', x); cursor.style.display = '';
+    dotOn.setAttribute('cx', x); dotOn.setAttribute('cy', cy); dotOn.style.display = '';
+    tip.innerHTML = `<div class="pension-tip-head">${pensionYm(m.ym)}</div><div class="pension-tip-body">가입자: ${pensionNum(m.members)}명<br>입사자: ${pensionNum(m.acquired)}명<br>퇴사자: ${pensionNum(m.lost)}명</div>`;
+    const right = x / PENSION_W > 0.6;
+    tip.style.left = `${x / PENSION_W * 100}%`;
+    tip.style.top = `${cy / PENSION_H * 100 + 6}%`;
+    tip.style.transform = right ? 'translateX(calc(-100% - 12px))' : 'translateX(12px)';
+    tip.style.display = '';
+  });
+  panel.addEventListener('mouseleave', hide);
+}
+
+function togglePensionPanel() {
+  const panel = document.getElementById('pension-panel');
+  if (!panel) return;
+  const isHidden = panel.classList.toggle('hidden');
+  document.querySelector('[data-action="toggle-pension"]')?.setAttribute('aria-expanded', String(!isHidden));
+  if (!isHidden) {
+    const close = (ev) => {
+      if (!document.getElementById('pension-wrap')?.contains(ev.target)) {
+        panel.classList.add('hidden');
+        document.removeEventListener('click', close);
+      }
+    };
+    document.addEventListener('click', close);
   }
 }
 
