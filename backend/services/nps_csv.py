@@ -7,6 +7,7 @@ CSV 파일 하나는 한 달분(`자료생성년월`)이고 cp949, 사업자등�
 import csv
 import json
 import logging
+import re
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -73,6 +74,27 @@ def _match(rows: list[dict], name: str, renamable: bool) -> dict | None:
         groups.setdefault(nps.normalize_name(row["wkplNm"]), []).append(row)
     group = groups.get(nps.normalize_name(name)) or (next(iter(groups.values())) if renamable and len(groups) == 1 else None)
     return group[0] if group and len(group) == 1 else None
+
+
+def build_from_csv(csv_path, names: list[str | None], business_no: str) -> dict | None:
+    """새 회사의 당월 한 달분 nps_data(사업장 한 곳)를 CSV에서 만든다. 번호 앞 6자리가 같고 이름(정규화)이 names 중
+    하나와 같은 등록 사업장이 정확히 한 곳일 때만 만들고, 아니면 None. 이름이 바뀐 사업장을 번호만으로 잡지는 않는다."""
+    prefix = re.sub(r"\D", "", business_no or "")[:6]
+    if len(prefix) < 6:
+        return None
+    ym, index = load_index(csv_path, {prefix})
+    rows = index.get(prefix, [])
+    for name in names:
+        row = _match(rows, name, renamable=False) if nps.normalize_name(name) else None
+        if row:
+            return {
+                "fetched_at": datetime.now().isoformat(timespec="seconds"),
+                "query": {"name": name, "business_no6": prefix},
+                "workplace_rows": [{"wkplNm": row["wkplNm"], "bzowrRgstNo": row["bzowrRgstNo"], "dataCrtYm": ym, "source": "csv"}],
+                "detail": {ym: {"wkplNm": row["wkplNm"], "bzowrRgstNo": row["bzowrRgstNo"], "jnngpCnt": row["members"], "source": "csv"}},
+                "period": {ym: {"nwAcqzrCnt": row["acquired"], "lssJnngpCnt": row["lost"], "source": "csv"}},
+            }
+    return None
 
 
 def append_month(nps_data: dict, ym: str, index: dict[str, list[dict]]) -> str:

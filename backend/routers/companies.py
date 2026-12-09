@@ -24,7 +24,7 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
 import prompts
-from services import company_analysis, scraper
+from services import company_analysis, nps_fill, scraper
 import storage
 from config import get_notify_pref, get_weekly_summary_schedule, settings
 from export import save_backup_zip
@@ -35,6 +35,7 @@ from services.app_db import (
     delete_qa_history_for_slug,
     delete_raw_versions_for_slug,
     get_company_aliases,
+    get_company_row,
     get_fit_history_entry,
     get_profile_version,
     is_healthy,
@@ -697,9 +698,11 @@ async def _process_company(
     # 회사 정보 → 원문 버전 → 평가 이력 순서: 원문 버전 행이 회사 정보 행의 id를 가리키고,
     # 평가 이력이 원문 버전 행을 가리켜야 해서 앞쪽이 먼저 저장돼야 한다.
     company_info_id = None
+    is_new_company = False
     if company_info and company_info.get("business_no"):
         # 기업 페이지 원본 보관 — 실패해도 등록은 계속한다(핵심 기능이 아니다).
         try:
+            is_new_company = get_company_row(business_no=company_info["business_no"]) is None
             company_info_id = upsert_company_info(**company_info, aliases=ai_names)
         except Exception as e:
             logger.warning("회사 정보 저장 실패 (slug=%s): %s", slug, e)
@@ -716,6 +719,8 @@ async def _process_company(
         raw_version_id = record_raw_version(slug, raw_text, company_info_id)
     except Exception as e:
         logger.warning("공고 원문 버전 저장 실패 (slug=%s): %s", slug, e)
+    if company_info_id is not None:
+        await nps_fill.on_registered(company_info_id, is_new_company)
     snapshot_fit_history(slug, fm.fit_score, fm.fit_label, profile_version_id_at_eval, raw_version_id)
 
     materials = build_fit_notification_materials(fm)

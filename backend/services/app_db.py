@@ -535,6 +535,14 @@ def list_company_rows() -> list[dict]:
     return [{**dict(r), "nps_data": json.loads(r["nps_data"]) if r["nps_data"] else None} for r in rows]
 
 
+def get_company_row(company_info_id: int | None = None, business_no: str | None = None) -> dict | None:
+    """company_info 행 하나를 id 또는 사업자번호로 찾아 list_company_rows()와 같은 모양으로. 없으면 None."""
+    column, value = ("id", company_info_id) if company_info_id is not None else ("business_no", business_no)
+    with get_connection() as conn:
+        r = conn.execute(f"SELECT id, business_no, company_name, display_name, nps_data FROM company_info WHERE {column} = ?", (value,)).fetchone()
+    return {**dict(r), "nps_data": json.loads(r["nps_data"]) if r["nps_data"] else None} if r else None
+
+
 def list_nps_data() -> list[tuple[int, dict]]:
     """국민연금 데이터(nps_data)가 있는 company_info 행의 (id, nps_data)를 id 순으로 돌려준다."""
     with get_connection() as conn:
