@@ -121,16 +121,19 @@ def read_company(slug: str) -> CompanyRecord | None:
     return CompanyRecord(slug=slug, frontmatter=fm, body=post.content)
 
 
-def write_company(slug: str, fm: CompanyFrontmatter, body: str) -> CompanyRecord:
+def write_company(slug: str, fm: CompanyFrontmatter, body: str, touch_updated_at: bool = True) -> CompanyRecord:
     """회사 정보를 {slug}.md 파일로 저장한다.
     None 필드는 파일에 기록하지 않아 가독성을 유지한다 (exclude_none=True).
-    읽을 때는 Pydantic 기본값으로 채워지므로 데이터 손실 없음."""
+    읽을 때는 Pydantic 기본값으로 채워지므로 데이터 손실 없음.
+    touch_updated_at=False면 updated_at을 그대로 둔다(사용자 수정이 아닌 자동 치환 — 목록은 updated_at 순 정렬이라
+    바꾸면 순서가 뒤섞인다)."""
     path = _safe_company_path(slug, ".md")
     settings.companies_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now().isoformat(timespec='seconds')
     if not fm.created_at:
         fm.created_at = now
-    fm.updated_at = now
+    if touch_updated_at:
+        fm.updated_at = now
 
     post = frontmatter.Post(content=body, **fm.model_dump(exclude_none=True))
     tmp = _safe_company_path(slug, ".tmp")

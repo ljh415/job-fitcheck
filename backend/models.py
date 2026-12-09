@@ -31,6 +31,8 @@ class CompanyFrontmatter(BaseModel):
     # 회사 정보 — 구조화 추출(High 티어)이 공고 텍스트에서 추출
     location: str | None = None
     employee_count: str | None = None
+    # 국민연금 값(services/pension_file.py가 company_info 기준으로 치환해 넣는다): source·base_month·months·months_status
+    pension: dict | None = None
     stability: Literal["강", "중", "약"] | None = None
     investment_stage: str | None = None
     funding_total: str | None = None

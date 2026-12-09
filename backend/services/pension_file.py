@@ -1,0 +1,55 @@
+"""공고 파일(.md)에 국민연금 값을 치환해 넣는다.
+
+공고가 연결된 company_info 행(최신 원문 버전 기준)의 국민연금 값으로 파일의 세 곳만 바꾼다:
+머리말 `employee_count`(국민연금 문구), 머리말 `pension`(월별 값·기준월·마커), 본문의 `| 임직원 수 | … |` 표 줄.
+나머지 머리말·본문(분석 문장·평가 포함)은 건드리지 않고, `updated_at`도 바꾸지 않는다(자동 치환이라 목록 정렬이
+뒤섞이면 안 된다). 바뀐 게 없으면 파일을 다시 쓰지 않는다.
+"""
+import logging
+import re
+
+import storage
+from services import app_db, nps
+from services.nps_fill import MONTHS_STATUS
+
+logger = logging.getLogger(__name__)
+
+_EMPLOYEE_ROW = re.compile(r"^(\|\s*임직원 수\s*\|)[^\n]*$", re.MULTILINE)
+
+
+def _pension_field(nps_data: dict) -> dict | None:
+    """머리말 `pension` 값. 월별 값이 없으면 None. None인 칸은 넣지 않는다(YAML을 단순하게 유지)."""
+    months = []
+    for m in nps.monthly(nps_data):
+        months.append({"ym": m["ym"], **{k: m[k] for k in ("members", "acquired", "lost") if m[k] is not None}})
+    if not months:
+        return None
+    field = {"source": "국민연금", "base_month": months[0]["ym"], "months": months}
+    if nps_data.get(MONTHS_STATUS):
+        field[MONTHS_STATUS] = nps_data[MONTHS_STATUS]
+    return field
+
+
+def apply(slug: str) -> str:
+    """공고(slug) 파일에 국민연금 값을 치환한다. 돌려주는 값: "updated"(파일을 바꿈) | "unchanged"(이미 같아서 쓰지 않음) |
+    "no_pension"(연결된 회사 행이 없거나 국민연금 값이 없음) | "no_file"(공고 파일이 없음)."""
+    record = storage.read_company(slug)
+    if record is None:
+        return "no_file"
+    link = app_db.latest_raw_version(slug)
+    row = app_db.get_company_row(link["company_info_id"]) if link and link["company_info_id"] is not None else None
+    if row is None or not row["nps_data"]:
+        return "no_pension"
+    text = nps.employee_count_text(row["nps_data"])
+    pension = _pension_field(row["nps_data"])
+    if text is None and pension is None:
+        return "no_pension"
+
+    fm = record.frontmatter.model_copy(update={"employee_count": text or record.frontmatter.employee_count, "pension": pension})
+    body = record.body
+    if text:
+        body = _EMPLOYEE_ROW.sub(lambda m: f"{m.group(1)} {text} |", body)
+    if fm == record.frontmatter and body == record.body:
+        return "unchanged"
+    storage.write_company(slug, fm, body, touch_updated_at=False)
+    return "updated"
