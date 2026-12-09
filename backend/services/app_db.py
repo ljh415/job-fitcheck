@@ -130,35 +130,30 @@ def init_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_rag_messages_chat
                 ON rag_messages(chat_id, id)
             """)
-            # 회사별 회사 정보(기업 페이지 원본 + 평가용 컬럼). (source, source_company_id)가 유일 —
-            # 같은 회사를 다시 수집하면 그 줄을 제자리에서 덮어쓴다(이력 없음, id 유지).
+            # 회사 한 곳당 한 행. 키는 사업자번호(business_no)이고, 같은 회사를 다시 수집하면 그
+            # 행을 제자리에서 고친다(이력 없음, id 유지 — 원문 버전 행이 이 id를 가리킨다).
+            # source_data는 사이트 이름을 키로 그 사이트의 원본(url·collected_at·company_payload·
+            # posting_company_payload)을 담은 JSON, nps_data는 국민연금 API 응답 원본 JSON이다.
             # 공고와의 연결은 posting_raw_versions.company_info_id가 맡는다.
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS company_info (
-                    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
-                    source                   TEXT NOT NULL,
-                    source_company_id        TEXT NOT NULL,
-                    company_name             TEXT,
-                    display_name             TEXT,
-                    source_url               TEXT NOT NULL,
-                    collected_at             TEXT NOT NULL,
-                    company_payload          TEXT,
-                    posting_company_payload  TEXT,
-                    employee_count           TEXT,
-                    revenue_won              INTEGER,
-                    revenue_as_of            TEXT,
-                    listing_status           TEXT,
-                    funding_stage            TEXT,
-                    funding_total            TEXT,
-                    UNIQUE (source, source_company_id)
+                    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                    business_no      TEXT NOT NULL UNIQUE,
+                    company_name     TEXT,
+                    display_name     TEXT,
+                    employee_count   TEXT,
+                    revenue_won      INTEGER,
+                    revenue_as_of    TEXT,
+                    listing_status   TEXT,
+                    funding_stage    TEXT,
+                    funding_total    TEXT,
+                    source_data      TEXT,
+                    nps_data         TEXT,
+                    updated_at       TEXT NOT NULL
                 )
             """)
-            # 회사 이름 칸(기업 페이지 값)과 별칭 칸(공고에서 나온 다른 이름을 구분자로 이은 글자) —
-            # 이미 만들어진 표에도 대응(기존 줄은 NULL)
-            ci_cols = {r["name"] for r in conn.execute("PRAGMA table_info(company_info)").fetchall()}
-            for col in ("company_name", "display_name"):
-                if col not in ci_cols:
-                    conn.execute(f"ALTER TABLE company_info ADD COLUMN {col} TEXT")
+            if "business_no" not in {r["name"] for r in conn.execute("PRAGMA table_info(company_info)")}:
+                logger.error("company_info가 사업자번호 구조가 아닌 옛 구조다 — 이전 스크립트를 실행해야 회사 정보가 저장된다")
             # 공고 원문 버전 — 평가 이력이 "어느 원문으로 평가했나"를 가리키는 곳. 공고(slug)별로
             # 원문의 해시가 최신 버전과 다를 때만 줄을 추가한다(누적). company_info_id는 어느 회사
             # 줄인지만 가리키며(그 줄은 덮어써짐), 회사 정보를 안 받은 공고는 NULL.
@@ -406,12 +401,6 @@ def _clean_alias(name: str | None) -> str:
     return unicodedata.normalize("NFC", name or "").replace(ALIAS_SEP, "/").strip()
 
 
-def etc_company_key(company_name: str | None) -> str:
-    """기업 페이지가 없는 공고(source='etc')의 회사 정보 줄 키. LLM이 뽑은 회사명의 한글 자모 조합 방식·
-    앞뒤 공백·영문 대소문자를 통일한다. 빈 문자열이면 키를 못 만든 것이다."""
-    return _clean_alias(company_name).lower()
-
-
 def merge_company_aliases(
     existing: str | None, new_names: list[str | None] | None, company_name: str | None,
 ) -> str | None:
@@ -428,8 +417,8 @@ def merge_company_aliases(
 
 
 def upsert_company_info(
+    business_no: str,
     source: str,
-    source_company_id: str,
     source_url: str,
     company_payload: dict | None,
     posting_company_payload: dict | None,
@@ -442,56 +431,84 @@ def upsert_company_info(
     funding_total: str | None = None,
     aliases: list[str | None] | None = None,
 ) -> int:
-    """회사(source, source_company_id)의 회사 정보 줄을 최신 값으로 덮어쓴다 — 이력은 쌓지
-    않는다. 이미 있으면 그 줄을 제자리에서 고쳐 id가 유지된다(원문 버전 줄이 이 id를 가리킨다).
-    평가용 컬럼은 받은 값만 채우고 나머지는 비운다. 별칭(display_name)만은 덮어쓰지 않고
-    기존 목록에 aliases의 새 이름을 합친다(aliases가 없으면 기존 목록 유지).
-    반환값은 그 줄의 id."""
-    def dumps(value: dict | None) -> str | None:
-        return None if value is None else json.dumps(value, ensure_ascii=False)
+    """사업자번호(business_no)의 회사 정보 행을 만들거나 고친다. 이미 있으면 제자리에서 고쳐 id가
+    유지된다(원문 버전 행이 이 id를 가리킨다). 반환값은 그 행의 id.
 
+    - 사이트 원본(source_data)은 이 사이트(source)의 키만 덮어쓰고 다른 사이트의 키는 그대로 둔다.
+    - 기업 정보 값은 받은 값이 있을 때만 덮어쓴다(사이트마다 주는 값이 달라 빈 값이 기존 값을
+      지우면 안 된다). 매출 금액과 기준일은 한 쌍으로 함께 바뀐다. 단 국민연금 데이터(nps_data)가
+      있는 행의 임직원 수는 국민연금 값이 기준이라 사이트 값으로 바꾸지 않는다.
+    - 대표 이름(company_name)은 행이 처음 만들어질 때만 정하고, 다른 이름은 별칭(display_name)에
+      합친다. 별칭이 대표 이름과 같거나 이미 있으면 붙이지 않는다."""
+    now = datetime.now().isoformat(timespec="seconds")
     with get_connection() as conn:
-        existing = conn.execute(
-            "SELECT display_name FROM company_info WHERE source = ? AND source_company_id = ?",
-            (source, source_company_id),
-        ).fetchone()
-        display_name = merge_company_aliases(existing["display_name"] if existing else None, aliases, company_name)
-        conn.execute(
-            "INSERT INTO company_info (source, source_company_id, company_name, display_name, source_url, "
-            "collected_at, company_payload, posting_company_payload, employee_count, revenue_won, "
-            "revenue_as_of, listing_status, funding_stage, funding_total) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT (source, source_company_id) DO UPDATE SET "
-            "company_name = excluded.company_name, display_name = excluded.display_name, "
-            "source_url = excluded.source_url, collected_at = excluded.collected_at, "
-            "company_payload = excluded.company_payload, "
-            "posting_company_payload = excluded.posting_company_payload, "
-            "employee_count = excluded.employee_count, revenue_won = excluded.revenue_won, "
-            "revenue_as_of = excluded.revenue_as_of, listing_status = excluded.listing_status, "
-            "funding_stage = excluded.funding_stage, funding_total = excluded.funding_total",
-            (
-                source, source_company_id, company_name, display_name, source_url,
-                datetime.now().isoformat(timespec="seconds"),
-                dumps(company_payload), dumps(posting_company_payload),
-                employee_count, revenue_won, revenue_as_of, listing_status,
-                funding_stage, funding_total,
-            ),
+        row = conn.execute("SELECT * FROM company_info WHERE business_no = ?", (business_no,)).fetchone()
+        source_data = json.loads(row["source_data"]) if row and row["source_data"] else {}
+        source_data[source] = {
+            "url": source_url,
+            "collected_at": now,
+            "company_payload": company_payload,
+            "posting_company_payload": posting_company_payload,
+        }
+        old = dict(row) if row else {}
+        main_name = old.get("company_name") or _clean_alias(company_name) or None
+        display_name = merge_company_aliases(
+            old.get("display_name"), list(aliases or []) + [company_name], main_name,
         )
-        row_id = conn.execute(
-            "SELECT id FROM company_info WHERE source = ? AND source_company_id = ?",
-            (source, source_company_id),
-        ).fetchone()["id"]
+
+        def newer(column: str, value):
+            return value if value is not None else old.get(column)
+
+        has_revenue = revenue_won is not None
+        values = {
+            "company_name": main_name,
+            "display_name": display_name,
+            # 국민연금 데이터(nps_data)가 있는 행의 임직원 수는 국민연금 값이 기준이라 사이트 값이 덮어쓰지 않는다.
+            "employee_count": old.get("employee_count") if old.get("nps_data") else newer("employee_count", employee_count),
+            "revenue_won": revenue_won if has_revenue else old.get("revenue_won"),
+            "revenue_as_of": revenue_as_of if has_revenue else old.get("revenue_as_of"),
+            "listing_status": newer("listing_status", listing_status),
+            "funding_stage": newer("funding_stage", funding_stage),
+            "funding_total": newer("funding_total", funding_total),
+            "source_data": json.dumps(source_data, ensure_ascii=False),
+            "updated_at": now,
+        }
+        if row:
+            conn.execute(
+                "UPDATE company_info SET " + ", ".join(f"{k} = ?" for k in values) + " WHERE id = ?",
+                (*values.values(), row["id"]),
+            )
+            row_id = row["id"]
+        else:
+            row_id = conn.execute(
+                "INSERT INTO company_info (business_no, " + ", ".join(values) + ") VALUES (?, "
+                + ", ".join("?" for _ in values) + ")",
+                (business_no, *values.values()),
+            ).lastrowid
         conn.commit()
         return row_id
 
 
-def get_company_aliases(source: str, source_company_id: str) -> list[str]:
-    """회사(source, source_company_id)의 별칭 목록(display_name 칸)을 읽는다. 줄이 없거나 비면 빈 목록."""
+def set_nps_data(company_info_id: int, nps_data: dict, employee_count: str | None, workplace_name: str | None = None) -> None:
+    """국민연금 조회 결과를 행에 넣는다. 국민연금이 값의 베이스라서 임직원 수(employee_count)는 사이트 값을
+    덮어쓴다(국민연금 인원이 없으면 기존 값 유지). 국민연금 사업장명은 별칭에 합친다."""
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT display_name FROM company_info WHERE source = ? AND source_company_id = ?",
-            (source, source_company_id),
-        ).fetchone()
+        row = conn.execute("SELECT * FROM company_info WHERE id = ?", (company_info_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"company_info {company_info_id} 없음")
+        conn.execute(
+            "UPDATE company_info SET nps_data = ?, employee_count = ?, display_name = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(nps_data, ensure_ascii=False), employee_count or row["employee_count"],
+             merge_company_aliases(row["display_name"], [workplace_name], row["company_name"]),
+             datetime.now().isoformat(timespec="seconds"), company_info_id),
+        )
+        conn.commit()
+
+
+def get_company_aliases(business_no: str) -> list[str]:
+    """사업자번호(business_no)의 회사 별칭 목록(display_name 칸)을 읽는다. 행이 없거나 비면 빈 목록."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT display_name FROM company_info WHERE business_no = ?", (business_no,)).fetchone()
     return [a for a in (row["display_name"] or "").split(ALIAS_SEP) if a] if row else []
 
 
@@ -517,12 +534,10 @@ def record_raw_version(slug: str, raw_text: str, company_info_id: int | None = N
 
 
 def latest_raw_version(slug: str) -> dict | None:
-    """공고(slug)의 가장 최근 원문 버전 행(company_info_id와 그 회사 정보 줄의 source). 없으면 None."""
+    """공고(slug)의 가장 최근 원문 버전 행(company_info_id만). 없으면 None."""
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT v.company_info_id, c.source FROM posting_raw_versions v "
-            "LEFT JOIN company_info c ON c.id = v.company_info_id "
-            "WHERE v.slug = ? ORDER BY v.id DESC LIMIT 1",
+            "SELECT company_info_id FROM posting_raw_versions WHERE slug = ? ORDER BY id DESC LIMIT 1",
             (slug,),
         ).fetchone()
         return dict(row) if row else None

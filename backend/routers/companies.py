@@ -34,7 +34,6 @@ from services.app_db import (
     delete_fit_history_for_slug,
     delete_qa_history_for_slug,
     delete_raw_versions_for_slug,
-    etc_company_key,
     get_company_aliases,
     get_fit_history_entry,
     get_profile_version,
@@ -596,17 +595,6 @@ async def _process_company(
     # 같은 회사의 다른 이름(별칭)으로 company_info에 남긴다.
     ai_names = [extracted.get("company_name"), extracted.get("display_name")]
     scraper.apply_company_page_values(extracted, company_info)
-    # 기업 페이지를 못 받은 URL 공고(그 외 사이트)는 LLM 회사명으로 etc 줄을 만들어 연결한다. 회사명은
-    # 추출 뒤에야 알 수 있어 스크래퍼가 아니라 여기서 만든다. 회사명이 비면 줄을 만들지 않는다.
-    # 전용 스크래퍼 사이트는 기업 페이지 수집이 실패해도 etc가 아니다(재분석 때 제대로 된 줄로 연결돼야 한다).
-    if company_info is None and source_type == "url" and source_url and not scraper.has_platform_scraper(source_url):
-        etc_key = etc_company_key(extracted.get("company_name"))
-        if etc_key:
-            company_info = {
-                "source": "etc", "source_company_id": etc_key, "source_url": source_url,
-                "company_payload": None, "posting_company_payload": None,
-                "company_name": extracted["company_name"],
-            }
 
     # 2. 잡플래닛 평점 조회 (refill 시 기존 점수 있으면 재사용, 없으면 스크래핑)
     # 저장 회사명으로 검색한다 — 표시 이름은 영문 브랜드(SWING)일 수 있어 잡플래닛 등록명(더스윙)과 안 맞는다
@@ -631,9 +619,9 @@ async def _process_company(
             logger.info("[2/4] 잡플래닛 조회: %s", company_name_for_jp)
             # 같은 회사로 아는 다른 이름(덮어쓰기 전 AI 이름 + 이미 저장된 별칭)도 답 검증에서 인정한다.
             jp_known_names = list(ai_names)
-            if company_info:
+            if company_info and company_info.get("business_no"):
                 try:
-                    jp_known_names += get_company_aliases(company_info["source"], company_info["source_company_id"])
+                    jp_known_names += get_company_aliases(company_info["business_no"])
                 except Exception as e:
                     logger.warning("회사 별칭 읽기 실패 — 잡플래닛 조회는 아는 이름 없이 진행 (%s)", e)
             jp = await fetch_jobplanet_score(company_name_for_jp, jp_known_names)
@@ -709,14 +697,15 @@ async def _process_company(
     # 회사 정보 → 원문 버전 → 평가 이력 순서: 원문 버전 행이 회사 정보 행의 id를 가리키고,
     # 평가 이력이 원문 버전 행을 가리켜야 해서 앞쪽이 먼저 저장돼야 한다.
     company_info_id = None
-    if company_info:
+    if company_info and company_info.get("business_no"):
         # 기업 페이지 원본 보관 — 실패해도 등록은 계속한다(핵심 기능이 아니다).
         try:
             company_info_id = upsert_company_info(**company_info, aliases=ai_names)
         except Exception as e:
             logger.warning("회사 정보 저장 실패 (slug=%s): %s", slug, e)
     elif existing_slug and source_type == "url":
-        # 재분석에서 회사명이 비어 줄을 못 만들면, 이 공고가 전에 연결돼 있던 줄을 그대로 잇는다.
+        # 회사 행은 사업자번호가 있을 때만 만든다(번호가 없는 그 외 사이트 공고, 사이트가 번호를 안 준 공고는
+        # 행 없이 등록된다). 재분석이면 이 공고가 전에 연결돼 있던 행을 그대로 잇는다.
         try:
             prior = latest_raw_version(existing_slug)
             company_info_id = prior["company_info_id"] if prior else None
@@ -942,8 +931,8 @@ async def refill_company(slug: str):
                 # 이력 DB를 못 읽으면 과거에 회사 정보가 있었는지 알 수 없다 — 덮어쓰지 않고 중단
                 logger.exception("원문 버전 조회 실패로 재분석을 건너뜀 (slug=%s)", slug)
                 raise HTTPException(status_code=503, detail="이력 DB를 읽지 못해 재분석하지 않았습니다. 기존 값은 그대로입니다.")
-            if prior and prior["company_info_id"] is not None and prior["source"] != "etc":
-                # 회사 정보를 받았던 공고인데 이번엔 기업 페이지를 못 받았다 — 기업 정보 블록이 빠진
+            if prior and prior["company_info_id"] is not None and scraper.has_platform_scraper(source_url):
+                # 회사 정보를 받았던 전용 스크래퍼 사이트 공고인데 이번엔 기업 페이지를 못 받았다 — 기업 정보 블록이 빠진
                 # 원문으로 덮어쓰면 오히려 정보가 줄어든다.
                 logger.warning("기업 페이지를 받지 못해 재분석을 건너뜀 (slug=%s)", slug)
                 raise HTTPException(status_code=502, detail="기업 페이지를 가져오지 못해 재분석하지 않았습니다. 기존 값은 그대로입니다.")
