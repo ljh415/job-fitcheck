@@ -505,6 +505,13 @@ def set_nps_data(company_info_id: int, nps_data: dict, employee_count: str | Non
         conn.commit()
 
 
+def list_nps_data() -> list[tuple[int, dict]]:
+    """국민연금 데이터(nps_data)가 있는 company_info 행의 (id, nps_data)를 id 순으로 돌려준다."""
+    with get_connection() as conn:
+        rows = conn.execute("SELECT id, nps_data FROM company_info WHERE nps_data IS NOT NULL ORDER BY id").fetchall()
+    return [(r["id"], json.loads(r["nps_data"])) for r in rows]
+
+
 def get_company_aliases(business_no: str) -> list[str]:
     """사업자번호(business_no)의 회사 별칭 목록(display_name 칸)을 읽는다. 행이 없거나 비면 빈 목록."""
     with get_connection() as conn:

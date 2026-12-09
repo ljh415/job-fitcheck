@@ -204,14 +204,14 @@ def lookup_names(names: list[str | None], business_no: str | None = None, call=_
     return {"status": status, "nps_data": None}
 
 
-def _parts(nps_data: dict) -> list[dict]:
+def workplace_parts(nps_data: dict) -> list[dict]:
     """nps_data의 사업장별 데이터. 사업장이 여럿(합산 번호)이면 "workplaces", 한 곳이면 최상위가 그 데이터."""
     return nps_data.get("workplaces") or [nps_data]
 
 
 def workplace_names(nps_data: dict) -> list[str]:
     """nps_data에 담긴 사업장들의 국민연금 등록 이름(각각 가장 최근 달 기준)."""
-    return [p["workplace_rows"][0]["wkplNm"] for p in _parts(nps_data) if p.get("workplace_rows")]
+    return [p["workplace_rows"][0]["wkplNm"] for p in workplace_parts(nps_data) if p.get("workplace_rows")]
 
 
 def monthly(nps_data: dict) -> list[dict]:
@@ -224,7 +224,7 @@ def monthly(nps_data: dict) -> list[dict]:
     def total(values):
         return None if any(v is None for v in values) else sum(values)
 
-    parts = _parts(nps_data)
+    parts = workplace_parts(nps_data)
     months = sorted(set.intersection(*(set(p["detail"]) for p in parts)), reverse=True)
     return [
         {"ym": ym,
