@@ -147,7 +147,7 @@ def _merged_row(infos: list[dict], nps_result: dict | None = None) -> dict:
         data = nps_result["nps_data"]
         out["nps_data"] = json.dumps(data, ensure_ascii=False)
         out["employee_count"] = nps.employee_count_text(data) or out["employee_count"]
-        aliases.append(nps.workplace_name(data))
+        aliases.extend(nps.workplace_names(data))
     out["display_name"] = merge_company_aliases(None, aliases, out["company_name"])
     out["source_data"] = json.dumps(out["source_data"], ensure_ascii=False)
     out["updated_at"] = infos[-1]["row"]["collected_at"]

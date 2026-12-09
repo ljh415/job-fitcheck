@@ -20,9 +20,10 @@ def month_list(first_ym: int, count: int) -> list[str]:
 class FakeApi:
     """사업장 행 목록을 주면 getBassInfoSearchV2/Detail/Period 응답을 흉내 낸다. 호출 수를 센다."""
 
-    def __init__(self, rows: list[dict], members=None, fail_on=None):
-        self.rows, self.calls, self.fail_on = rows, [], fail_on
+    def __init__(self, rows: list[dict], members=None, fail_on=None, latin_blind=False):
+        self.rows, self.calls, self.fail_on, self.latin_blind = rows, [], fail_on, latin_blind
         self.members = members or (lambda row: 100)
+        self.terms = []
 
     def __call__(self, operation: str, **p):
         self.calls.append(operation)
@@ -30,6 +31,9 @@ class FakeApi:
             raise nps.NpsError("가짜 실패")
         if operation == "getBassInfoSearchV2":
             want = p["wkplNm"]
+            self.terms.append(want)
+            if self.latin_blind and any("a" <= c.lower() <= "z" for c in want):  # 실제 API는 영문자가 든 검색어를 못 찾는다
+                return {"totalCount": 0, "items": ""}
             hit = [r for r in self.rows if want in r["wkplNm"] and ("bzowrRgstNo" not in p or r["bzowrRgstNo"].startswith(p["bzowrRgstNo"]))]
             start = (p["pageNo"] - 1) * p["numOfRows"]
             return {"totalCount": len(hit), "items": {"item": hit[start:start + p["numOfRows"]]}}
@@ -131,6 +135,42 @@ def main():
         httpx.get = orig
     assert "serviceKey=abc%2Fdef%2Bghi%3D%3D&" in seen[0] and "wkplNm=" in seen[0] and "dataType=json" in seen[0], seen[0]
     print("10. 호출 URL에 인증키(URL 인코딩)와 검색 파라미터가 함께 들어간다")
+
+    # 11. 번호 검색이 0건이면 이름의 한글 덩어리 + 번호로 다시 찾는다(비큐AI → (주)비큐에이아이)
+    api = FakeApi(rows_for("(주)비큐에이아이", "221811", months=14), latin_blind=True)
+    got = nps.lookup("비큐AI", "2218110000", call=api)
+    assert got["status"] == "matched" and api.terms == ["비큐AI", "비큐"], (got["status"], api.terms)
+    assert nps.employee_count_text(got["nps_data"]) == "100명 (국민연금 기준 2026-10)" and nps.workplace_names(got["nps_data"]) == ["(주)비큐에이아이"]
+    assert nps.hangul_part("SK이노베이션(주)") == "이노베이션" and nps.hangul_part("(주)AB") is None
+    print("11. 번호 검색 0건이면 한글 덩어리+번호로 재검색해 확정, 한글이 없으면 재검색 안 함")
+
+    # 12. 재검색은 0건일 때만: 첫 검색에 결과가 있거나, 이름 전체가 한글이라 같은 검색어면 다시 부르지 않는다
+    api = FakeApi(rows_for("주식회사마키나락스", "441860", months=2))
+    nps.lookup("(주)마키나락스", "4418600000", call=api)
+    assert api.terms == ["마키나락스"]
+    api = FakeApi([])
+    assert nps.lookup("스펙트라브레인", "6468700000", call=api)["status"] == "none" and api.terms == ["스펙트라브레인"]
+    api = FakeApi([], latin_blind=True)
+    assert nps.lookup("SK이노베이션", None, call=api)["status"] == "none" and api.terms == ["에스케이이노베이션"]
+    print("12. 재검색은 번호가 있고 첫 검색이 0건이며 검색어가 달라질 때만(그 외 검색 1회)")
+
+    # 13. 합산 번호(101863): 같은 번호의 사업장을 모두 확정하고 가입자를 더한다, 다른 번호는 기존 규칙(이름이 같은 한 곳)
+    sk = rows_for("SK이노베이션", "101863", months=14) + rows_for("SK이노베이션(주) E&S", "101863", months=14, seq0=2000)
+    api = FakeApi(sk, members=lambda r: 547 if "E&S" in r["wkplNm"] else 1504, latin_blind=True)
+    got = nps.lookup("SK이노베이션(주)", "1018630000", call=api)
+    data = got["nps_data"]
+    assert got["status"] == "matched" and api.terms == ["에스케이이노베이션", "이노베이션"] and len(data["workplaces"]) == 2, (got["status"], api.terms)
+    assert nps.employee_count_text(data) == "2051명 (국민연금 기준 2026-10)" and nps.monthly(data)[0] == {"ym": "202610", "members": 2051, "acquired": 6, "lost": 2}
+    assert sorted(nps.workplace_names(data)) == ["SK이노베이션", "SK이노베이션(주) E&S"] and api.calls.count("getDetailInfoSearchV2") == 24
+    # 한 사업장에 없는 달은 합산에서 빼서 인원이 적게 나오지 않게 한다
+    sk2 = rows_for("SK이노베이션", "101863", months=14) + [r for r in rows_for("SK이노베이션(주) E&S", "101863", months=14, seq0=2000) if r["dataCrtYm"] != "202610"]
+    got = nps.lookup("SK이노베이션(주)", "1018630000", call=FakeApi(sk2, latin_blind=True))
+    assert nps.monthly(got["nps_data"])[0]["ym"] == "202609"
+    # 합산 번호가 아니면 사업장이 둘이어도 합산하지 않는다
+    other = rows_for("코오롱글로벌", "120815", months=3) + rows_for("코오롱글로벌 광주현장", "120815", months=3, seq0=2000)
+    got = nps.lookup("코오롱글로벌(주)", "1208150012", call=FakeApi(other))
+    assert "workplaces" not in got["nps_data"] and nps.workplace_names(got["nps_data"]) == ["코오롱글로벌"]
+    print("13. 합산 번호는 같은 번호 사업장을 모두 더하고(1,504+547=2,051), 빠진 달은 제외, 다른 번호는 합산 안 함")
 
     print("nps self-check 통과")
 

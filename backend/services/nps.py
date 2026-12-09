@@ -31,6 +31,9 @@ _RETRIES = 3
 # 영문 약자 법인명은 국민연금에 한글로 등록돼 있다("SK온" → "에스케이온주식회사"). 영문 단어의 일부
 # (TVING의 TV)는 바꾸지 않도록 앞뒤가 영문자가 아닐 때만 바꾼다.
 _ABBREVIATIONS = (("SK", "에스케이"), ("GS", "지에스"), ("LG", "엘지"), ("KB", "케이비"), ("CJ", "씨제이"), ("TV", "티브이"))
+# 국민연금에 사업장이 나뉘어 등록돼 있지만 실제로는 한 회사인 번호(앞 6자리). 이 번호는 사업장을 하나로
+# 좁히지 않고 전부 합산한다. 101863: SK이노베이션(2024-11 SK E&S 합병 후에도 "SK이노베이션(주) E&S"가 따로 등록).
+_SUM_PREFIXES = {"101863"}
 _CORP_WORDS = re.compile(r"주식회사|유한책임회사|유한회사|\(주\)|\(유\)|\(사\)")
 
 
@@ -84,11 +87,25 @@ def _items(body: dict) -> list[dict]:
     return [items] if isinstance(items, dict) else list(items or [])
 
 
+def hangul_part(name: str | None) -> str | None:
+    """이름에서 법인 표기를 지우고 가장 긴 한글 덩어리를 돌려준다(2자 미만이면 None). API는 영문자가 든
+    검색어를 못 찾는데("SK이노베이션", "비큐AI"), 한글 덩어리에 번호를 걸면 찾는다. strip_name과 달리 영문
+    약자를 한글로 바꾸지 않는다 — 국민연금에 영문 그대로 등록된 이름("SK이노베이션")은 바꾸면 안 잡힌다."""
+    parts = re.findall(r"[가-힣]+", _CORP_WORDS.sub("", unicodedata.normalize("NFKC", name or "")))
+    best = max(parts, key=len) if parts else ""
+    return best if len(best) >= 2 else None
+
+
 def search_workplaces(name: str, business_no6: str | None = None, call=_call) -> list[dict]:
     """이름(부분 일치)으로 사업장 행(사업장×월)을 찾는다. 번호 앞 6자리가 있으면 같이 건다."""
+    return _search(strip_name(name), business_no6, call)
+
+
+def _search(term: str, business_no6: str | None, call) -> list[dict]:
+    """검색어를 이름 정리 없이 그대로 API에 보낸다."""
     rows: list[dict] = []
     for page in range(1, _MAX_SEARCH_PAGES + 1):
-        params = {"wkplNm": strip_name(name), "numOfRows": _PAGE_ROWS, "pageNo": page}
+        params = {"wkplNm": term, "numOfRows": _PAGE_ROWS, "pageNo": page}
         if business_no6:
             params["bzowrRgstNo"] = business_no6
         body = call("getBassInfoSearchV2", **params)
@@ -98,10 +115,11 @@ def search_workplaces(name: str, business_no6: str | None = None, call=_call) ->
     return rows
 
 
-def pick_workplace(rows: list[dict], name: str, business_no6: str | None) -> tuple[str, list[dict]]:
-    """검색 행에서 사업장 한 곳을 고른다. 돌려주는 값은 (상태, 그 사업장의 월별 행).
+def pick_workplace(rows: list[dict], name: str, business_no6: str | None) -> tuple[str, list[list[dict]]]:
+    """검색 행에서 사업장을 고른다. 돌려주는 값은 (상태, 사업장별 월별 행 목록).
 
-    상태: "matched"(한 곳으로 좁혀짐) | "ambiguous"(여럿) | "none"(없음).
+    상태: "matched"(확정) | "ambiguous"(여럿) | "none"(없음). 확정이면 보통 사업장 한 곳이고,
+    _SUM_PREFIXES 번호는 같은 번호의 사업장 전부다.
     사업장은 (정규화한 이름, 번호 앞 6자리)로 구분한다 — 월에 따라 "지신"/"주식회사 지신"처럼 표기가
     달라도 같은 사업장으로 이어 붙인다. 번호가 있으면 같은 번호의 사업장이 하나뿐일 때, 여럿이면
     이름이 정확히 같은 사업장이 하나뿐일 때 확정한다. 번호가 없으면 이름이 정확히 같은 사업장만 본다."""
@@ -112,6 +130,8 @@ def pick_workplace(rows: list[dict], name: str, business_no6: str | None) -> tup
         if business_no6 and prefix != business_no6:
             continue
         groups.setdefault((normalize_name(row.get("wkplNm")), prefix), []).append(row)
+    if business_no6 in _SUM_PREFIXES and groups:
+        return "matched", list(groups.values())
     candidates = {k: v for k, v in groups.items() if k[0] == want}
     if business_no6 and len(groups) == 1:
         candidates = groups
@@ -121,7 +141,7 @@ def pick_workplace(rows: list[dict], name: str, business_no6: str | None) -> tup
         return "none", []
     if len(candidates) > 1:
         return "ambiguous", []
-    return "matched", next(iter(candidates.values()))
+    return "matched", list(candidates.values())
 
 
 def lookup(name: str, business_no: str | None = None, call=_call) -> dict:
@@ -132,10 +152,30 @@ def lookup(name: str, business_no: str | None = None, call=_call) -> dict:
     dict)가 들어 있다. 호출 실패는 NpsError."""
     digits = re.sub(r"\D", "", business_no or "")
     prefix = digits[:6] if len(digits) >= 6 else None
-    status, rows = pick_workplace(search_workplaces(name, prefix, call), name, prefix)
+    rows = search_workplaces(name, prefix, call)
+    # 번호가 있는데 0건이면 한글 덩어리 + 번호로 한 번 더 찾는다(영문자가 든 이름은 검색어로 못 찾는다).
+    # 이름 전체가 한글이라 같은 검색어가 되면 다시 부르지 않는다.
+    retry = hangul_part(name)
+    if not rows and prefix and retry and retry != strip_name(name):
+        rows = _search(retry, prefix, call)
+    status, workplaces = pick_workplace(rows, name, prefix)
     if status != "matched":
         return {"status": status, "nps_data": None}
 
+    parts = [_fetch_workplace(group, call) for group in workplaces]
+    nps_data = {
+        "fetched_at": datetime.now().isoformat(timespec="seconds"),
+        "query": {"name": name, "business_no6": prefix},
+    }
+    if len(parts) == 1:
+        nps_data.update(parts[0])
+    else:
+        nps_data["workplaces"] = parts
+    return {"status": "matched", "nps_data": nps_data}
+
+
+def _fetch_workplace(rows: list[dict], call) -> dict:
+    """사업장 한 곳의 월별 행에서 최근 _MONTHS개월의 상세·기간별 현황을 받는다."""
     by_month: dict[str, dict] = {}
     for row in rows:
         by_month.setdefault(str(row["dataCrtYm"]), row)
@@ -144,14 +184,7 @@ def lookup(name: str, business_no: str | None = None, call=_call) -> dict:
         seq = by_month[ym]["seq"]
         detail[ym] = (_items(call("getDetailInfoSearchV2", seq=seq)) or [{}])[0]
         period[ym] = (_items(call("getPdAcctoSttusInfoSearchV2", seq=seq, dataCrtYm=ym)) or [{}])[0]
-    nps_data = {
-        "fetched_at": datetime.now().isoformat(timespec="seconds"),
-        "query": {"name": name, "business_no6": prefix},
-        "workplace_rows": [by_month[ym] for ym in sorted(detail, reverse=True)],
-        "detail": detail,
-        "period": period,
-    }
-    return {"status": "matched", "nps_data": nps_data}
+    return {"workplace_rows": [by_month[ym] for ym in sorted(detail, reverse=True)], "detail": detail, "period": period}
 
 
 def lookup_names(names: list[str | None], business_no: str | None = None, call=_call) -> dict:
@@ -171,21 +204,34 @@ def lookup_names(names: list[str | None], business_no: str | None = None, call=_
     return {"status": status, "nps_data": None}
 
 
-def workplace_name(nps_data: dict) -> str | None:
-    """nps_data에 담긴 사업장의 국민연금 등록 이름(가장 최근 달 기준)."""
-    rows = nps_data.get("workplace_rows") or []
-    return rows[0].get("wkplNm") if rows else None
+def _parts(nps_data: dict) -> list[dict]:
+    """nps_data의 사업장별 데이터. 사업장이 여럿(합산 번호)이면 "workplaces", 한 곳이면 최상위가 그 데이터."""
+    return nps_data.get("workplaces") or [nps_data]
+
+
+def workplace_names(nps_data: dict) -> list[str]:
+    """nps_data에 담긴 사업장들의 국민연금 등록 이름(각각 가장 최근 달 기준)."""
+    return [p["workplace_rows"][0]["wkplNm"] for p in _parts(nps_data) if p.get("workplace_rows")]
 
 
 def monthly(nps_data: dict) -> list[dict]:
-    """nps_data에서 월별 값(최신 먼저)을 뽑는다: [{ym, members, acquired, lost}]. 응답에 값이 없는 칸은 None."""
+    """nps_data에서 월별 값(최신 먼저)을 뽑는다: [{ym, members, acquired, lost}]. 응답에 값이 없는 칸은 None.
+    사업장이 여럿이면 모든 사업장에 있는 달만 합산한다(한 곳이 빠진 달을 더하면 인원이 적게 나온다)."""
     def num(item, field):
         value = (item or {}).get(field)
         return int(value) if value not in (None, "") else None
+
+    def total(values):
+        return None if any(v is None for v in values) else sum(values)
+
+    parts = _parts(nps_data)
+    months = sorted(set.intersection(*(set(p["detail"]) for p in parts)), reverse=True)
     return [
-        {"ym": ym, "members": num(nps_data["detail"].get(ym), "jnngpCnt"),
-         "acquired": num(nps_data["period"].get(ym), "nwAcqzrCnt"), "lost": num(nps_data["period"].get(ym), "lssJnngpCnt")}
-        for ym in sorted(nps_data["detail"], reverse=True)
+        {"ym": ym,
+         "members": total([num(p["detail"][ym], "jnngpCnt") for p in parts]),
+         "acquired": total([num(p["period"].get(ym), "nwAcqzrCnt") for p in parts]),
+         "lost": total([num(p["period"].get(ym), "lssJnngpCnt") for p in parts])}
+        for ym in months
     ]
 
 
