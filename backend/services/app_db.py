@@ -505,6 +505,36 @@ def set_nps_data(company_info_id: int, nps_data: dict, employee_count: str | Non
         conn.commit()
 
 
+def list_unlinked_raw_versions() -> list[dict]:
+    """공고별 가장 최근 원문 버전 중 회사 정보 행(company_info)에 연결되지 않은 것의 {id, slug}."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, slug FROM posting_raw_versions v WHERE company_info_id IS NULL "
+            "AND id = (SELECT MAX(id) FROM posting_raw_versions WHERE slug = v.slug) ORDER BY id"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def link_raw_version(raw_version_id: int, company_info_id: int, aliases: list[str | None] | None = None) -> None:
+    """원문 버전 행이 가리키는 회사 정보 행을 정하고, 공고에서 나온 이름(aliases)을 그 행의 별칭에 합친다."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT company_name, display_name FROM company_info WHERE id = ?", (company_info_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"company_info {company_info_id} 없음")
+        conn.execute("UPDATE posting_raw_versions SET company_info_id = ? WHERE id = ?", (company_info_id, raw_version_id))
+        conn.execute("UPDATE company_info SET display_name = ?, updated_at = ? WHERE id = ?", (
+            merge_company_aliases(row["display_name"], aliases, row["company_name"]),
+            datetime.now().isoformat(timespec="seconds"), company_info_id))
+        conn.commit()
+
+
+def list_company_rows() -> list[dict]:
+    """모든 company_info 행의 {id, business_no, company_name, display_name, nps_data(dict 또는 None)}를 id 순으로."""
+    with get_connection() as conn:
+        rows = conn.execute("SELECT id, business_no, company_name, display_name, nps_data FROM company_info ORDER BY id").fetchall()
+    return [{**dict(r), "nps_data": json.loads(r["nps_data"]) if r["nps_data"] else None} for r in rows]
+
+
 def list_nps_data() -> list[tuple[int, dict]]:
     """국민연금 데이터(nps_data)가 있는 company_info 행의 (id, nps_data)를 id 순으로 돌려준다."""
     with get_connection() as conn:
