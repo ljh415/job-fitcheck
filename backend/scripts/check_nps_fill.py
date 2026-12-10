@@ -186,6 +186,24 @@ def main():
     assert run_registered(gap["id"], lambda names, bno: calls.append(names)) == 0 and calls == []
     print("10. 표시 없이 12개월 미만이면 다시 받고, 저장돼 있던 달(API에 없는 달)은 남으며, 그래도 모자라면 이후 안 받는다")
 
+    # 11. 받는 동안 다른 곳에서 달이 추가된 뒤 실패해도, 표시만 붙고 추가된 달은 남는다
+    late = new_row("9999999999", "늦은회사")
+    write_csv(data_dir / "nps_202611.csv", "2026-10", [("늦은회사", "999999", 20, 0, 0)])
+    assert nps_fill.fill_current_month(late)
+    stale = app_db.get_company_row(late["id"])
+
+    def fail_after_update(names, bno):
+        current = app_db.get_company_row(late["id"])["nps_data"]
+        write_csv(data_dir / "nps_202611.csv", "2026-11", [("늦은회사", "999999", 21, 0, 0)])
+        month, index = nps_csv.load_index(data_dir / "nps_202611.csv", {"999999"})
+        nps_csv.append_month(current, month, index)
+        app_db.set_nps_data(late["id"], current, None)
+        return {"status": "none", "nps_data": None}
+
+    assert nps_fill.fill_months(stale, lookup=fail_after_update) == nps_fill.FAILED
+    data = app_db.get_company_row(late["id"])["nps_data"]
+    assert [m["ym"] for m in nps.monthly(data)] == ["202611", "202610"] and data[nps_fill.MONTHS_STATUS] == nps_fill.FAILED, data
+    print("11. 받는 중에 추가된 달은 실패 표시를 붙여도 남는다")
 
 with tempfile.TemporaryDirectory() as tmp:
     settings.data_dir = pathlib.Path(tmp)

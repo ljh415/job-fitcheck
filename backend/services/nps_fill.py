@@ -49,7 +49,9 @@ def fill_current_month(row: dict) -> bool:
 
 def _mark_failed(row: dict) -> None:
     """저장된 국민연금 값(당월 값 등)에 "12개월 못 받음" 표시를 붙인다. 저장된 값이 없으면 붙일 곳이 없다."""
-    data = row["nps_data"]
+    # 받는 동안 월간 갱신이 달을 더했을 수 있어, 들고 있던 row 값이 아니라 지금 저장된 값에 표시한다
+    current = app_db.get_company_row(row["id"])
+    data = current and current["nps_data"]
     if data is not None and data.get(MONTHS_STATUS) != FAILED:
         data[MONTHS_STATUS] = FAILED
         app_db.set_nps_data(row["id"], data, None)
