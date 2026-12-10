@@ -37,8 +37,8 @@ def _int(value: str) -> int:
     return int(value) if value.strip() else 0
 
 
-def load_index(csv_path, prefixes: set[str]) -> tuple[str, dict[str, list[dict]]]:
-    """CSV에서 번호 앞 6자리가 prefixes에 있는 등록 사업장 행만 모아 (기준월 YYYYMM, {앞 6자리: [행]})로 돌려준다.
+def load_index(csv_path, prefixes: set[str], names: frozenset[str] = frozenset()) -> tuple[str, dict[str, list[dict]]]:
+    """CSV에서 번호 앞 6자리가 prefixes에 있거나 정규화한 사업장명이 names에 있는 등록 사업장 행만 모아 (기준월 YYYYMM, {앞 6자리: [행]})로 돌려준다.
     행은 API 사업장 행과 같은 이름(wkplNm·bzowrRgstNo)에 members·acquired·lost를 더한 dict다. 탈퇴 사업장은 뺀다.
     파일에 두 달 이상이 섞여 있거나 필요한 컬럼이 없으면 ValueError."""
     month, index = "", {}
@@ -51,7 +51,7 @@ def load_index(csv_path, prefixes: set[str]) -> tuple[str, dict[str, list[dict]]
                 raise ValueError(f"CSV에 여러 달이 섞여 있다: {month}, {ym}")
             month = ym
             prefix = row[cols["number"]]
-            if prefix not in prefixes or row[cols["status"]] != "1":
+            if row[cols["status"]] != "1" or not (prefix in prefixes or (names and nps.normalize_name(row[cols["name"]]) in names)):
                 continue
             index.setdefault(prefix, []).append({
                 "wkplNm": row[cols["name"]], "bzowrRgstNo": prefix + "****", "dataCrtYm": ym,
@@ -86,14 +86,37 @@ def build_from_csv(csv_path, names: list[str | None], business_no: str) -> dict 
     for name in names:
         row = _match(rows, name, renamable=False) if nps.normalize_name(name) else None
         if row:
-            return {
-                "fetched_at": datetime.now().isoformat(timespec="seconds"),
-                "query": {"name": name, "business_no6": prefix},
-                "workplace_rows": [{"wkplNm": row["wkplNm"], "bzowrRgstNo": row["bzowrRgstNo"], "dataCrtYm": ym, "source": "csv"}],
-                "detail": {ym: {"wkplNm": row["wkplNm"], "bzowrRgstNo": row["bzowrRgstNo"], "jnngpCnt": row["members"], "source": "csv"}},
-                "period": {ym: {"nwAcqzrCnt": row["acquired"], "lssJnngpCnt": row["lost"], "source": "csv"}},
-            }
+            return _one_month(row, ym, name)
     return None
+
+
+def _one_month(row: dict, ym: str, name: str) -> dict:
+    """CSV 한 행을 당월 한 달분 nps_data(API 조회 결과와 같은 모양)로 만든다."""
+    workplace = {"wkplNm": row["wkplNm"], "bzowrRgstNo": row["bzowrRgstNo"]}
+    return {
+        "fetched_at": datetime.now().isoformat(timespec="seconds"),
+        "query": {"name": name, "business_no6": row["bzowrRgstNo"][:6]},
+        "workplace_rows": [{**workplace, "dataCrtYm": ym, "source": "csv"}],
+        "detail": {ym: {**workplace, "jnngpCnt": row["members"], "source": "csv"}},
+        "period": {ym: {"nwAcqzrCnt": row["acquired"], "lssJnngpCnt": row["lost"], "source": "csv"}},
+    }
+
+
+def lookup_by_names(csv_path, names: list[str | None]) -> dict:
+    """사업자번호 없이 이름만으로 당월 사업장을 찾는다. 돌려주는 모양은 nps.lookup_names와 같다.
+    번호가 없어서, 이름(정규화)이 같은 등록 사업장이 전국에 정확히 한 곳일 때만 matched다. 이름은 앞에서부터 본다."""
+    keys = {nps.normalize_name(n): n for n in reversed(names) if nps.normalize_name(n)}
+    status = "none"
+    if keys:
+        ym, index = load_index(csv_path, set(), frozenset(keys))
+        rows = [r for group in index.values() for r in group]
+        for key in dict.fromkeys(nps.normalize_name(n) for n in names):
+            found = [r for r in rows if nps.normalize_name(r["wkplNm"]) == key]
+            if len(found) == 1:
+                return {"status": "matched", "nps_data": _one_month(found[0], ym, keys[key])}
+            if found:
+                status = "ambiguous"
+    return {"status": status, "nps_data": None}
 
 
 def append_month(nps_data: dict, ym: str, index: dict[str, list[dict]]) -> str:
