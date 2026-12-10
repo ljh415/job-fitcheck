@@ -25,6 +25,11 @@ def _pension_field(nps_data: dict) -> dict | None:
     if not months:
         return None
     field = {"source": "국민연금", "base_month": months[0]["ym"], "months": months}
+    # 어느 법인의 값인지 화면에서 알 수 있게 국민연금 등록 이름을 같이 넣는다(여럿이면 기준월에 합산한 곳 수)
+    names = nps.workplace_names(nps_data)
+    if names:
+        field["workplace"] = names[0]
+        field["workplace_count"] = sum(months[0]["ym"] in p["detail"] for p in nps.workplace_parts(nps_data))
     if nps_data.get(nps.MONTHS_STATUS):
         field[nps.MONTHS_STATUS] = nps_data[nps.MONTHS_STATUS]
     return field

@@ -371,8 +371,8 @@ def months(limit: int, lookup=nps.lookup_names, wait=time.sleep) -> int:
     for i, row in enumerate(rows[:limit], 1):
         answered = []
 
-        def counted(names, number):
-            got = lookup(names, number)    # 호출 실패(NpsError)면 아래 줄에 오지 않는다
+        def counted(names, number, **extra):
+            got = lookup(names, number, **extra)    # 호출 실패(NpsError)면 아래 줄에 오지 않는다
             answered.append(got)
             return got
 

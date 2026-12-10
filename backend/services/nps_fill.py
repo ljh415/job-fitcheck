@@ -68,11 +68,14 @@ def _keep_stored_months(data: dict, stored: dict | None) -> None:
     달이 사라지고 다시 구할 수 없다. 이름이 같은 사업장끼리 합치고, stored에만 있는 사업장은 그대로 남긴다."""
     if not stored:
         return
-    old = {nps.normalize_name(p["workplace_rows"][0]["wkplNm"]): p for p in nps.workplace_parts(stored)}
+    def key(part):
+        return nps.part_key(part["workplace_rows"][0]["wkplNm"], part["workplace_rows"][0]["bzowrRgstNo"])
+
+    old = {key(p): p for p in nps.workplace_parts(stored)}
     new = [dict(p) for p in nps.workplace_parts(data)]
     single = len(new) == 1 and len(old) == 1  # 사업장 한 곳끼리는 이름이 바뀌었어도 같은 곳이다
     for part in new:
-        before = old.pop(nps.normalize_name(part["workplace_rows"][0]["wkplNm"]), None)
+        before = old.pop(key(part), None)
         if before is None and single:
             before = old.popitem()[1]
         if before is None:
@@ -89,10 +92,14 @@ def fill_months(row: dict, lookup=nps.lookup_names, wait=time.sleep) -> str:
     "ok"(12개월) | "api_limited"(조회는 됐으나 12개월 미만) | "failed"(조회 실패 또는 확정 못 함, 기존 값에 "12개월 못 받음" 표시) |
     "no_key"(인증키 없음, 재시도 없이 표시).
     API가 CSV 당월보다 한 달 이상 늦을 수 있어 받은 뒤 CSV 당월을 덧붙인다."""
+    own = (row["business_no"] or "")[:6]
+    branches = [(p["workplace_rows"][0]["wkplNm"], str(p["workplace_rows"][0]["bzowrRgstNo"])[:6])
+                for p in (nps.workplace_parts(row["nps_data"]) if row["nps_data"] else [])]
+    branches = [(name, prefix) for name, prefix in branches if prefix != own and prefix[3:5] == "85"]
     got = None
     for attempt in range(_ATTEMPTS):
         try:
-            got = lookup(_names(row), row["business_no"])
+            got = lookup(_names(row), row["business_no"], **({"branches": branches} if branches else {}))
             break
         except nps.NpsKeyMissing as e:
             logger.warning("국민연금 12개월 조회 건너뜀 (company_info=%s): %s", row["id"], e)

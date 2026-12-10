@@ -55,7 +55,7 @@ def main():
     assert after.frontmatter.employee_count == "68명 (국민연금 기준 2026-10)"
     p = after.frontmatter.pension
     assert p["source"] == "국민연금" and p["base_month"] == "202610" and len(p["months"]) == 12 and p["months"][0] == {"ym": "202610", "members": 68, "acquired": 3, "lost": 1}, p
-    assert "months_status" not in p
+    assert "months_status" not in p and p["workplace"] == "가나다" and p["workplace_count"] == 1, p
     assert "| 임직원 수 | 68명 (국민연금 기준 2026-10) |" in after.body and "60명 (2026.09 기준)" not in after.body
     assert after.body.replace("68명 (국민연금 기준 2026-10)", "60명 (2026.09 기준)") == before.body, "임직원 줄 밖의 본문이 바뀜"
     assert "> 📝 임직원은 60명입니다." in after.body and "- 임직원 할인 제도" in after.body

@@ -3,6 +3,7 @@
 회사의 사업장들을 찾아 최근 12개월의 가입자·신규취득·상실 수를 받아 온다.
 - 번호를 알면 "번호 앞 6자리가 같고 이름이 이 회사의 사업장(is_workplace_of)인" 등록 사업장을 모두 합산한다(공장·지점·현장이 따로 등록돼 있다).
   앞 6자리는 무관한 회사들이 같이 쓰므로 번호만으로는 합산하지 않는다.
+- 지점은 번호가 따로 나올 수 있어(가운데 두 자리 85) 앞 6자리가 달라도 이 회사의 지점(is_branch_of)이면 더한다.
 - 사업장 검색(이름 부분 일치, 100행씩) + 사업장·달마다 상세·기간별 현황 각 1회라, 사업장 한 곳이면 약 25회 호출하고 사업장 수만큼 는다.
   일일 한도는 오퍼레이션별 10000건, 초당 30건이다.
 - API는 사업자번호를 앞 6자리 + `****`로만 준다. 3인 이상 법인만 있어 3인 미만·개인사업장은 조회되지 않는다.
@@ -133,19 +134,24 @@ def pick_workplace(rows: list[dict], name: str, business_no6: str | None) -> tup
     상태: "matched"(확정) | "ambiguous"(여럿) | "none"(없음). 탈퇴 사업장 행은 보지 않는다.
     사업장은 (정규화한 이름, 번호 앞 6자리)로 구분한다 — 월에 따라 "지신"/"주식회사 지신"처럼 표기가
     달라도 같은 사업장으로 이어 붙인다. 번호가 있으면 같은 번호에서 이 회사의 사업장(is_workplace_of) 전부이고,
-    그런 곳이 없으면 그 번호의 사업장이 하나뿐일 때만 그것이다. 번호가 없으면 이름이 정확히 같은 사업장 하나만 본다."""
+    그런 곳이 없으면 그 번호의 사업장이 하나뿐일 때만 그것이다. 번호가 있고 그 번호에서 확정되면 지점(is_branch_of)도
+    더한다. 번호가 없으면 이름이 정확히 같은 사업장 하나만 본다."""
     want = normalize_name(name)
     groups: dict[tuple[str, str], list[dict]] = {}
     for row in rows:
         prefix = str(row.get("bzowrRgstNo") or "")[:6]
-        if str(row.get("wkplJnngStcd") or "1") == "2" or (business_no6 and prefix != business_no6):
+        other = business_no6 and prefix != business_no6
+        if str(row.get("wkplJnngStcd") or "1") == "2" or (other and not is_branch_of(row.get("wkplNm"), prefix, name)):
             continue
         groups.setdefault((normalize_name(row.get("wkplNm")), prefix), []).append(row)
     if business_no6:
-        members = [v for v in groups.values() if is_workplace_of(v[0].get("wkplNm"), name)]
-        if not members and len(groups) == 1:
-            members = list(groups.values())
-        return ("matched", members) if members else ("ambiguous" if groups else "none", [])
+        own = [v for k, v in groups.items() if k[1] == business_no6]
+        members = [v for v in own if is_workplace_of(v[0].get("wkplNm"), name)]
+        if not members and len(own) == 1:
+            members = own
+        if not members:
+            return ("ambiguous" if own else "none"), []
+        return "matched", members + [v for k, v in groups.items() if k[1] != business_no6]
     candidates = [v for k, v in groups.items() if k[0] == want]
     if len(candidates) != 1:
         return ("ambiguous" if candidates else "none"), []
@@ -158,16 +164,35 @@ def is_workplace_of(workplace_name: str | None, company_name: str | None) -> boo
     key, full = normalize_name(company_name), normalize_name(workplace_name)
     if not key or not full.startswith(key):
         return False
-    if full == key or full.endswith(_SITE_ENDINGS):
+    return full.endswith(_SITE_ENDINGS) or _cut_after(workplace_name, key)
+
+
+def is_branch_of(workplace_name: str | None, prefix: str, company_name: str | None) -> bool:
+    """번호가 다른 사업장이 이 회사의 지점인가: 지점 번호(가운데 두 자리 85)이고, 이름이 회사명이거나 회사명 뒤가
+    끊겨야 한다. 번호가 달라 이름만이 근거라서 "…점"으로 끝나는 것만으로는 받지 않는다."""
+    key = normalize_name(company_name)
+    return bool(key) and prefix[3:5] == "85" and _cut_after(workplace_name, key)
+
+
+def _cut_after(workplace_name: str | None, key: str) -> bool:
+    """사업장 이름이 key(정규화한 회사명)와 같거나, key 바로 뒤가 공백·구두점·법인 표기로 끊기는가."""
+    if normalize_name(workplace_name) == key:
         return True
     words = re.split(r"[\s.,·\-_/&'\"()]+", _CORP_WORDS.sub(" ", unicodedata.normalize("NFKC", workplace_name)).strip())
     return any("".join(normalize_name(w) for w in words[:i]) == key for i in range(1, len(words)))
 
 
-def lookup(name: str, business_no: str | None = None, call=_call) -> dict:
+def part_key(workplace_name: str | None, business_no) -> tuple[str, str]:
+    """사업장 구분 키. 본점과 지점이 같은 이름일 수 있어 번호를 같이 본다."""
+    return normalize_name(workplace_name), str(business_no or "")[:6]
+
+
+def lookup(name: str, business_no: str | None = None, call=_call, branches=()) -> dict:
     """회사 1곳을 조회한다.
 
     business_no는 사업자번호 10자리(앞 6자리만 쓴다). 마스킹된 번호(`375870****`)면 앞 6자리만 남는다.
+    branches는 번호가 다른 지점의 [(사업장 이름, 번호 앞 6자리)]다. API는 이름으로만 전국을 찾을 수 없어, 월간 CSV에서
+    알아낸 것을 받아 하나씩 조회한다.
     돌려주는 dict의 status는 "matched"|"ambiguous"|"none"이고, matched일 때만 nps_data(응답 원본 JSON용
     dict)가 들어 있다. 호출 실패는 NpsError."""
     digits = re.sub(r"\D", "", business_no or "")
@@ -178,6 +203,9 @@ def lookup(name: str, business_no: str | None = None, call=_call) -> dict:
     retry = hangul_part(name)
     if not rows and prefix and retry and retry != strip_name(name):
         rows = _search(retry, prefix, call)
+    # 지점 등록명은 가운데에 법인 표기가 끼어("…(주)서울본부") 그 이름으로는 못 찾는다. 회사 이름에 지점 번호를 건다.
+    for branch_no in dict.fromkeys(no for _, no in branches):
+        rows += _search(hangul_part(name) or strip_name(name), branch_no, call)
     status, workplaces = pick_workplace(rows, name, prefix)
     if status != "matched":
         return {"status": status, "nps_data": None}
@@ -206,7 +234,7 @@ def _fetch_workplace(rows: list[dict], call, months: list[str]) -> dict:
     return {"workplace_rows": [by_month[ym] for ym in sorted(detail, reverse=True)], "detail": detail, "period": period}
 
 
-def lookup_names(names: list[str | None], business_no: str | None = None, call=_call) -> dict:
+def lookup_names(names: list[str | None], business_no: str | None = None, call=_call, branches=()) -> dict:
     """이름을 차례로 조회해 처음으로 사업장 한 곳으로 확정되는 결과를 돌려준다(앞에서부터 대표 이름, 별칭 순).
     확정이 없으면 여럿이 한 번이라도 있었으면 "ambiguous", 아니면 "none". 같은 이름은 한 번만 조회한다."""
     status, seen = "none", set()
@@ -215,7 +243,7 @@ def lookup_names(names: list[str | None], business_no: str | None = None, call=_
         if not key or key in seen:
             continue
         seen.add(key)
-        got = lookup(name, business_no, call)
+        got = lookup(name, business_no, call, branches)
         if got["status"] == "matched":
             return got
         if got["status"] == "ambiguous":

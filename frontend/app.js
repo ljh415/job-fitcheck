@@ -1064,6 +1064,7 @@ function pensionChipHtml(fm) {
     <button type="button" class="chip chip-pension" data-action="toggle-pension" aria-expanded="false">${escHtml(fm.employee_count)} ▾</button>
     <div class="export-dropdown-panel pension-panel hidden" id="pension-panel">
       <div><b>고용현황</b> <span class="pension-sub">국민연금 · 기준 ${pensionYm(last.ym)}</span></div>
+      ${p.workplace ? `<div class="pension-sub">사업장: ${escHtml(p.workplace)}${p.workplace_count > 1 ? ` 외 ${p.workplace_count - 1}곳 합산` : ''}</div>` : ''}
       <div class="pension-kpis">
         ${kpi(`${month} 가입자 수`, `${pensionNum(last.members)}명`, pct === null ? '' : `${pct >= 0 ? '▲ +' : '▼ '}${pct.toFixed(1)}%`)}
         ${kpi(`${month} 입사자 수`, `${pensionNum(last.acquired)}명`)}

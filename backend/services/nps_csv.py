@@ -65,10 +65,10 @@ def load_index(csv_path, prefixes: set[str], names: frozenset[str] = frozenset()
 
 
 def _by_name(rows: list[dict]) -> dict[str, dict]:
-    """{정규화한 사업장명: 행}. 같은 이름으로 두 번 등록된 사업장은 인원·취득·상실을 더해 한 곳으로 본다."""
+    """{(정규화한 사업장명, 번호): 행}. 같은 번호에 같은 이름으로 두 번 등록된 사업장은 인원·취득·상실을 더해 한 곳으로 본다."""
     merged: dict[str, dict] = {}
     for row in rows:
-        key = nps.normalize_name(row["wkplNm"])
+        key = nps.part_key(row["wkplNm"], row["bzowrRgstNo"])
         before = merged.get(key)
         merged[key] = {**before, **{f: before[f] + row[f] for f in ("members", "acquired", "lost")}} if before else row
     return merged
@@ -79,18 +79,24 @@ def _company_workplaces(rows: dict[str, dict], name: str | None) -> dict[str, di
     return {k: r for k, r in rows.items() if nps.is_workplace_of(r["wkplNm"], name)}
 
 
+def _branches(index: dict[str, list[dict]], prefix: str, name: str | None) -> dict:
+    """번호 앞 6자리가 prefix가 아닌 지점들."""
+    return _by_name([r for other, rows in index.items() if other != prefix for r in rows
+                     if nps.is_branch_of(r["wkplNm"], other, name)])
+
+
 def build_from_csv(csv_path, names: list[str | None], business_no: str) -> dict | None:
     """새 회사의 당월 한 달분 nps_data를 CSV에서 만든다. 번호 앞 6자리가 같고 names 중 하나의 사업장
     (nps.is_workplace_of)인 등록 사업장을 모두 담는다(앞의 이름부터 본다). 없으면 None. 이름이 바뀐 사업장을 번호만으로 잡지는 않는다."""
     prefix = re.sub(r"\D", "", business_no or "")[:6]
     if len(prefix) < 6:
         return None
-    ym, index = load_index(csv_path, {prefix})
+    ym, index = load_index(csv_path, {prefix}, frozenset(nps.normalize_name(n) for n in names) - {""})
     rows = _by_name(index.get(prefix, []))
     for name in names:
         found = _company_workplaces(rows, name)
         if found:
-            return _one_month(list(found.values()), ym, name)
+            return _one_month([*found.values(), *_branches(index, prefix, name).values()], ym, name)
     return None
 
 
@@ -113,7 +119,7 @@ def _one_month(rows: list[dict], ym: str, name: str) -> dict:
 def lookup_by_names(csv_path, names: list[str | None]) -> dict:
     """사업자번호 없이 이름만으로 당월 사업장을 찾는다. 돌려주는 모양은 nps.lookup_names와 같다.
     번호가 없어서, 이름(정규화)이 같은 등록 사업장이 전국에 정확히 한 곳일 때만 matched다. 이름은 앞에서부터 본다.
-    확정되면 그 번호 앞 6자리에서 같은 회사의 다른 사업장도 함께 담는다."""
+    지점 번호(85)의 같은 이름은 본점이 있으면 후보로 세지 않는다. 확정되면 그 번호 앞 6자리의 다른 사업장과 지점도 담는다."""
     keys = {nps.normalize_name(n): n for n in reversed(names) if nps.normalize_name(n)}
     status = "none"
     if keys:
@@ -121,9 +127,12 @@ def lookup_by_names(csv_path, names: list[str | None]) -> dict:
         rows = [r for group in index.values() for r in group]
         for key in dict.fromkeys(nps.normalize_name(n) for n in names):
             found = [r for r in rows if nps.normalize_name(r["wkplNm"]) == key]
+            found = [r for r in found if r["bzowrRgstNo"][3:5] != "85"] or found
             if len(found) == 1:
-                same_number = _by_name(index[found[0]["bzowrRgstNo"][:6]])
-                return {"status": "matched", "nps_data": _one_month(list(_company_workplaces(same_number, keys[key]).values()), ym, keys[key])}
+                prefix = found[0]["bzowrRgstNo"][:6]
+                same_number = _company_workplaces(_by_name(index[prefix]), keys[key])
+                workplaces = [*same_number.values(), *_branches(index, prefix, keys[key]).values()]
+                return {"status": "matched", "nps_data": _one_month(workplaces, ym, keys[key])}
             if found:
                 status = "ambiguous"
     return {"status": status, "nps_data": None}
@@ -137,10 +146,14 @@ def append_month(nps_data: dict, ym: str, index: dict[str, list[dict]]) -> str:
     parts = [dict(p) for p in nps.workplace_parts(nps_data)]
     if ym <= max((m for p in parts for m in p["detail"]), default=""):
         return "unchanged"
-    prefixes = {str(p["workplace_rows"][0]["bzowrRgstNo"])[:6] for p in parts}
+    old = {nps.part_key(p["workplace_rows"][0]["wkplNm"], p["workplace_rows"][0]["bzowrRgstNo"]): p for p in parts}
+    query = nps_data.get("query") or {}
+    own = query.get("business_no6") or next(iter(old))[1]
+    prefixes = {own} | {prefix for _, prefix in old}
     rows = _by_name([r for prefix in prefixes for r in index.get(prefix, [])])
-    old = {nps.normalize_name(p["workplace_rows"][0]["wkplNm"]): p for p in parts}
-    found = {**_company_workplaces(rows, (nps_data.get("query") or {}).get("name")), **{k: rows[k] for k in old if k in rows}}
+    main = _by_name(index.get(own, []))
+    found = {**_company_workplaces(main, query.get("name")), **_branches(index, own, query.get("name")),
+             **{k: rows[k] for k in old if k in rows}}
     if not found:
         if len(parts) != 1 or len(rows) != 1:
             return "not_found"
@@ -176,7 +189,9 @@ def update_all(csv_path) -> dict:
     csv_path = Path(csv_path)
     rows = app_db.list_nps_data()
     try:
-        month, index = load_index(csv_path, {str(p["workplace_rows"][0]["bzowrRgstNo"])[:6] for _, d in rows for p in nps.workplace_parts(d)})
+        month, index = load_index(
+            csv_path, {str(p["workplace_rows"][0]["bzowrRgstNo"])[:6] for _, d in rows for p in nps.workplace_parts(d)},
+            frozenset(nps.normalize_name((d.get("query") or {}).get("name")) for _, d in rows) - {""})  # 새로 생긴 지점
     except Exception as e:
         write_log({"result": "failed", "reason": "CSV 파일 없음" if isinstance(e, FileNotFoundError) else "CSV 읽기 실패", "file": csv_path.name})
         raise

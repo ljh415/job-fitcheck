@@ -149,6 +149,22 @@ def main(tmp):
     assert [(x["result"], x.get("reason")) for x in lines[-2:]] == [("failed", "CSV 파일 없음"), ("failed", "CSV 읽기 실패")], lines[-2:]
     print("7. CSV를 못 읽으면 실패 사유와 함께 기록하고 예외를 올린다")
 
+    # 8. 지점 번호(85): 회사명이 끊겨 이어지는 곳만 합산, 본점과 같은 이름의 지점은 따로 센다
+    csv85 = tmp / "branch.csv"
+    rows85 = [("가나 주식회사", "111860", 10, 1, 0), ("가나(주)", "222850", 100, 2, 0), ("가나(주) 부산", "333850", 5, 0, 0),
+              ("가나다라(주) 대전점", "444850", 7, 0, 0), ("가나 남의회사", "555860", 9, 0, 0), ("(주)가나가나 서울지점", "666850", 3, 0, 0)]
+    write_csv(csv85, "2026-11", rows85)
+    data = nps_csv.build_from_csv(csv85, ["가나"], "1118600000")
+    assert nps.monthly(data)[0]["members"] == 115 and data["query"]["business_no6"] == "111860", data
+    assert nps_csv.lookup_by_names(csv85, ["가나"])["status"] == "matched"
+    write_csv(tmp / "branch12.csv", "2026-12", rows85 + [("가나(주) 새지점", "777850", 4, 4, 0)])
+    month12, index12 = nps_csv.load_index(tmp / "branch12.csv", {"111860", "222850", "333850"}, frozenset({"가나"}))
+    assert nps_csv.append_month(data, month12, index12) == "updated" and nps.monthly(data)[0]["members"] == 119, nps.monthly(data)[0]
+
+    api_rows = [r for name, prefix in (("가나 주식회사", "111860"), ("가나(주)", "222850")) for r in rows_for(name, prefix, months=2)]
+    got = nps.lookup("가나", "1118600000", call=FakeApi(api_rows, members=lambda r: 10), branches=[("가나(주)", "222850")])
+    assert got["status"] == "matched" and nps.monthly(got["nps_data"])[0]["members"] == 20, got
+    print("8. 지점 번호 사업장은 회사명이 맞을 때만 합산하고, 월간 갱신·API 조회에서도 이어진다")
 
 with tempfile.TemporaryDirectory() as tmp:
     settings.data_dir = pathlib.Path(tmp)
