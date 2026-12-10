@@ -9,14 +9,16 @@
 DB를 바꾸기 전에 멈춘다.
 
 실행(backend/에서):
-  python3 -m scripts.migrate_company_info [--db 경로] [--companies-dir 경로] [--apply] [--nps-cache 파일]
+  python3 -m scripts.migrate_company_info [--db 경로] [--companies-dir 경로] [--apply] [--nps-cache 파일] [--wanted-cache 파일]
 기본 경로는 설정의 data/app.db, data/companies. 실행 직전 app.db를 옆에 복사해 둔다(--apply 때만).
 """
 import argparse
 import asyncio
 import json
+import random
 import sqlite3
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -47,6 +49,12 @@ CREATE TABLE company_info_new (
 )
 """
 SITES = ("remember", "wanted", "jumpit")
+BLOCK_CODES = {403, 429}          # 사이트가 요청을 막는 신호
+DELAY_SECONDS = (4.0, 8.0)        # 요청 사이에 이 범위에서 무작위로 쉰다
+
+
+class Blocked(Exception):
+    """채용 사이트가 차단 신호를 보냈다. 더 요청하면 안 된다."""
 VALUE_COLUMNS = ("employee_count", "listing_status", "funding_stage", "funding_total")
 
 
@@ -58,15 +66,41 @@ def _json(text):
 
 
 def fetch_wanted_posting_company(url: str) -> dict | None:
-    """원티드 공고 페이지를 받아 공고 회사 객체(사업자번호 포함)를 돌려준다. 실패하면 None."""
+    """원티드 공고 페이지를 받아 공고 회사 객체(사업자번호 포함)를 돌려준다. 실패하면 None, 차단 신호면 Blocked."""
     async def run():
         async with httpx.AsyncClient(headers=_HEADERS, timeout=20) as client:
-            html = (await _safe_get(client, url)).text
-        return _parse_wanted(html)[2]
+            response = await _safe_get(client, url)
+        if response.status_code in BLOCK_CODES:
+            raise Blocked(f"{url} 응답 {response.status_code}")
+        return _parse_wanted(response.text)[2]
+    time.sleep(random.uniform(*DELAY_SECONDS))
     try:
         return asyncio.run(run())
+    except Blocked:
+        raise
     except Exception:
         return None
+
+
+def cached_fetch(cache_path: Path, fetch=fetch_wanted_posting_company, limit: int | None = None):
+    """받은 회사 객체를 파일에 남겨, 미리보기 뒤 실행하거나 중간에 멈춰도 같은 주소를 다시 요청하지 않는다.
+    limit이 있으면 이번 실행의 요청을 그만큼만 하고 나머지는 못 얻은 것으로 둔다(나눠 받기용)."""
+    requested = 0
+
+    def get(url: str) -> dict | None:
+        cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+        if url not in cache:
+            nonlocal requested
+            if limit is not None and requested >= limit:
+                return None
+            requested += 1
+            company = fetch(url)
+            if company is None:
+                return None
+            cache[url] = company
+            cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        return cache[url]
+    return get
 
 
 def _posting_urls(conn, companies_dir: Path, old_id: int) -> list[str]:
@@ -283,5 +317,10 @@ if __name__ == "__main__":
     p.add_argument("--companies-dir", type=Path, default=settings.companies_dir)
     p.add_argument("--apply", action="store_true")
     p.add_argument("--nps-cache", type=Path, default=None)
+    p.add_argument("--wanted-cache", type=Path, default=None)
+    p.add_argument("--wanted-limit", type=int, default=None)
     a = p.parse_args()
-    sys.exit(run(a.db, a.companies_dir, a.apply, cache_path=a.nps_cache))
+    if a.wanted_limit is not None and (a.wanted_cache is None or a.apply):
+        p.error("--wanted-limit은 --wanted-cache와 함께 미리보기에서만 씁니다.")
+    fetch = cached_fetch(a.wanted_cache, limit=a.wanted_limit) if a.wanted_cache else fetch_wanted_posting_company
+    sys.exit(run(a.db, a.companies_dir, a.apply, fetch_wanted=fetch, cache_path=a.nps_cache))
