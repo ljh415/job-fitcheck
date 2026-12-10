@@ -6,6 +6,7 @@
 nps_data의 `months_status`가 상태 표시다:
 - "failed"(12개월 못 받음): API 조회가 모두 실패해(또는 사업장을 확정 못 해) 갖고 있던 값만 남은 상태. 조회가 진행 중일
   때는 붙지 않는다.
+- "no_key"(인증키 없음): 인증키가 없어 12개월을 못 받은 상태.
 - "api_limited"(API 제공분만): API 조회는 성공했지만 12개월이 안 되는 상태. 다시 조회하지 않는다.
 - 없음: 12개월이 있거나, 아직 API로 받아 보지 않은 상태.
 """
@@ -20,6 +21,7 @@ from services.nps_download import latest_csv
 logger = logging.getLogger(__name__)
 
 MONTHS_STATUS, FAILED, API_LIMITED = nps.MONTHS_STATUS, nps.MONTHS_FAILED, nps.MONTHS_API_LIMITED
+NO_KEY = nps.MONTHS_NO_KEY
 _ATTEMPTS = 5
 _RETRY_WAIT_SECONDS = 10
 
@@ -47,13 +49,13 @@ def fill_current_month(row: dict) -> bool:
     return True
 
 
-def _mark_failed(row: dict) -> None:
+def _mark_failed(row: dict, status: str = FAILED) -> None:
     """저장된 국민연금 값(당월 값 등)에 "12개월 못 받음" 표시를 붙인다. 저장된 값이 없으면 붙일 곳이 없다."""
     # 받는 동안 월간 갱신이 달을 더했을 수 있어, 들고 있던 row 값이 아니라 지금 저장된 값에 표시한다
     current = app_db.get_company_row(row["id"])
     data = current and current["nps_data"]
-    if data is not None and data.get(MONTHS_STATUS) != FAILED:
-        data[MONTHS_STATUS] = FAILED
+    if data is not None and data.get(MONTHS_STATUS) != status:
+        data[MONTHS_STATUS] = status
         app_db.set_nps_data(row["id"], data, None)
 
 
@@ -78,13 +80,18 @@ def _keep_stored_months(data: dict, stored: dict | None) -> None:
 
 def fill_months(row: dict, lookup=nps.lookup_names, wait=time.sleep) -> str:
     """그 회사의 12개월치를 API로 받아 저장된 값과 합친다(최대 _ATTEMPTS번, 호출 실패 때만 재시도). 돌려주는 값:
-    "ok"(12개월) | "api_limited"(조회는 됐으나 12개월 미만) | "failed"(조회 실패 또는 확정 못 함, 기존 값에 "12개월 못 받음" 표시).
+    "ok"(12개월) | "api_limited"(조회는 됐으나 12개월 미만) | "failed"(조회 실패 또는 확정 못 함, 기존 값에 "12개월 못 받음" 표시) |
+    "no_key"(인증키 없음, 재시도 없이 표시).
     API가 CSV 당월보다 한 달 이상 늦을 수 있어 받은 뒤 CSV 당월을 덧붙인다."""
     got = None
     for attempt in range(_ATTEMPTS):
         try:
             got = lookup(_names(row), row["business_no"])
             break
+        except nps.NpsKeyMissing as e:
+            logger.warning("국민연금 12개월 조회 건너뜀 (company_info=%s): %s", row["id"], e)
+            _mark_failed(row, NO_KEY)
+            return NO_KEY
         except nps.NpsError as e:
             logger.warning("국민연금 12개월 조회 실패 %d/%d (company_info=%s): %s", attempt + 1, _ATTEMPTS, row["id"], e)
             if attempt + 1 < _ATTEMPTS:
@@ -123,7 +130,7 @@ def _needs_months(nps_data: dict | None) -> bool:
     if not nps_data:
         return True
     status = nps_data.get(MONTHS_STATUS)
-    return status == FAILED or (status != API_LIMITED and len(nps.monthly(nps_data)) < nps._MONTHS)
+    return status in (FAILED, NO_KEY) or (status != API_LIMITED and len(nps.monthly(nps_data)) < nps._MONTHS)
 
 
 async def on_registered(company_info_id: int) -> None:

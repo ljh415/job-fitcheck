@@ -205,6 +205,22 @@ def main():
     assert [m["ym"] for m in nps.monthly(data)] == ["202611", "202610"] and data[nps_fill.MONTHS_STATUS] == nps_fill.FAILED, data
     print("11. 받는 중에 추가된 달은 실패 표시를 붙여도 남는다")
 
+    # 12. 인증키가 없으면 재시도·대기 없이 no_key 표시를 남기고, 키를 넣은 뒤에는 다시 받는다
+    keyless = new_row("1212121212", "키없는회사")
+    write_csv(data_dir / "nps_202611.csv", "2026-11", [("키없는회사", "121212", 40, 0, 0)])
+    assert nps_fill.fill_current_month(keyless)
+    saved_key, settings.data_go_kr_api_key = settings.data_go_kr_api_key, ""
+    waits = []
+    try:
+        got = nps_fill.fill_months(app_db.get_company_row(keyless["id"]), wait=waits.append)  # 실제 조회 함수(호출 전에 막힌다)
+    finally:
+        settings.data_go_kr_api_key = saved_key
+    data = app_db.get_company_row(keyless["id"])["nps_data"]
+    assert got == nps_fill.NO_KEY and waits == [] and data[nps_fill.MONTHS_STATUS] == nps_fill.NO_KEY, (got, waits)
+    assert run_registered(keyless["id"], fake_lookup(rows_for("키없는회사", "121212", months=12))) == 1
+    assert nps_fill.MONTHS_STATUS not in app_db.get_company_row(keyless["id"])["nps_data"]
+    print("12. 인증키가 없으면 재시도 없이 표시하고, 키를 넣은 뒤 재분석하면 다시 받아 표시가 없어진다")
+
 with tempfile.TemporaryDirectory() as tmp:
     settings.data_dir = pathlib.Path(tmp)
     app_db.DB_PATH = settings.data_dir / "app.db"

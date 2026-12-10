@@ -31,6 +31,7 @@ _RETRIES = 3
 MONTHS_STATUS = "months_status"
 MONTHS_FAILED = "failed"            # 12개월 못 받음(재분석 때 다시 채운다)
 MONTHS_API_LIMITED = "api_limited"  # API가 준 만큼만(다시 조회하지 않는다)
+MONTHS_NO_KEY = "no_key"            # 인증키가 없어 12개월 못 받음(재분석 때 다시 채운다)
 
 # 영문 약자 법인명은 국민연금에 한글로 등록돼 있다("SK온" → "에스케이온주식회사"). 영문 단어의 일부
 # (TVING의 TV)는 바꾸지 않도록 앞뒤가 영문자가 아닐 때만 바꾼다.
@@ -43,6 +44,10 @@ _CORP_WORDS = re.compile(r"주식회사|유한책임회사|유한회사|\(주\)|
 
 class NpsError(Exception):
     """국민연금 API 호출 자체가 실패했다(키 없음·한도 초과·네트워크·응답 형식 오류)."""
+
+
+class NpsKeyMissing(NpsError):
+    """인증키가 설정돼 있지 않다. 다시 시도해도 같으므로 재시도하지 않는다."""
 
 
 def strip_name(name: str | None) -> str:
@@ -63,7 +68,7 @@ def _call(operation: str, **params) -> dict:
     """오퍼레이션 하나를 호출해 응답의 body를 돌려준다. 실패는 재시도 후 NpsError."""
     key = settings.data_go_kr_api_key
     if not key:
-        raise NpsError("DATA_GO_KR_API_KEY가 설정돼 있지 않다")
+        raise NpsKeyMissing("DATA_GO_KR_API_KEY가 설정돼 있지 않다")
     # 인증키는 이미 URL 인코딩된 형태로 발급되기도 해서(%가 있으면) 그대로 쓴다.
     query = urlencode({"dataType": "json", **params})
     url = f"{_BASE}{operation}?serviceKey={key if '%' in key else quote(key, safe='')}&{query}"

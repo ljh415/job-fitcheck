@@ -986,6 +986,7 @@ async function deleteCompany() {
 // 공고 파일 머리말의 pension(월별 값·마커)을 그린다. 값은 서버가 company_info 기준으로 파일에 치환해 둔 것이다.
 const PENSION_NOTES = {
   failed: () => '12개월치를 받지 못했습니다. 다음 재분석 때 다시 시도합니다.',
+  no_key: () => '국민연금 API 키가 설정돼 있지 않아 12개월치를 받지 못했습니다. 키를 설정한 뒤 재분석하면 받아옵니다.',
   api_limited: (n) => `국민연금이 제공한 ${n}개월분만 있습니다.`,
 };
 const PENSION_W = 600, PENSION_H = 250, PENSION_L = 40, PENSION_R = 40, PENSION_T = 12, PENSION_B = 26;
