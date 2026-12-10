@@ -14,6 +14,7 @@ import time
 
 from config import settings
 from services import app_db, nps, nps_csv, pension_file
+from services.nps_download import latest_csv
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +24,6 @@ _RETRY_WAIT_SECONDS = 10
 
 _in_flight: set[int] = set()    # 같은 회사의 채우기가 겹쳐 돌지 않도록(등록 직후 재분석 등)
 _tasks: set[asyncio.Task] = set()  # 진행 중 태스크 참조 보관(없으면 GC로 중간에 사라질 수 있다)
-
-
-def latest_csv():
-    """data/nps/에서 파일명 순으로 가장 최신인 월간 CSV. 없으면 None."""
-    files = sorted((settings.data_dir / "nps").glob("*.csv"))
-    return files[-1] if files else None
 
 
 def _names(row: dict) -> list[str]:
