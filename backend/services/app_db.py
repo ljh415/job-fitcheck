@@ -625,7 +625,8 @@ def list_slugs_for_company(company_info_id: int) -> list[str]:
 def delete_raw_versions_for_slug(slug: str) -> tuple[int, int]:
     """공고 삭제 시 그 공고의 원문 버전 행을 지우고, 그 행들이 가리키던 회사 정보 행 중 다른
     원문 버전 행이 더 이상 가리키지 않는 것만 지운다(회사 정보는 같은 회사의 다른 공고가 쓸 수
-    있다). 한 트랜잭션으로 처리하고 (지운 원문 버전 행 수, 지운 회사 정보 행 수)를 반환한다."""
+    있다). 국민연금 값(nps_data)이 있는 행은 남긴다 — 쌓아 둔 달 중 1년이 지난 것은 다시 구할 수 없고,
+    같은 회사를 다시 등록하면 이 행에 이어진다. 한 트랜잭션으로 처리하고 (지운 원문 버전 행 수, 지운 회사 정보 행 수)를 반환한다."""
     with get_connection() as conn:
         company_ids = [
             r["company_info_id"] for r in conn.execute(
@@ -637,7 +638,7 @@ def delete_raw_versions_for_slug(slug: str) -> tuple[int, int]:
         companies = 0
         for company_id in company_ids:
             companies += conn.execute(
-                "DELETE FROM company_info WHERE id = ? AND NOT EXISTS "
+                "DELETE FROM company_info WHERE id = ? AND nps_data IS NULL AND NOT EXISTS "
                 "(SELECT 1 FROM posting_raw_versions WHERE company_info_id = ?)",
                 (company_id, company_id),
             ).rowcount

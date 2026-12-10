@@ -139,6 +139,14 @@ def main():
     assert app_db.record_raw_version("d", "원문 D") == first and app_db.latest_raw_version("d") == {"company_info_id": masked}
     print("9. 같은 원문이면 행은 그대로이고 비어 있던 회사 연결만 채운다(있는 연결은 유지)")
 
+    # 10. 마지막 공고를 지워도 국민연금 값이 있는 회사 행은 남고, 같은 번호로 다시 등록하면 그 행에 이어진다
+    assert app_db.delete_raw_versions_for_slug("c")[1] == 0  # "d"가 아직 가리킨다
+    assert app_db.delete_raw_versions_for_slug("d") == (1, 0)
+    row = _row("6698602222")
+    assert row and row["nps_data"] and row["id"] == masked, row
+    assert app_db.upsert_company_info("6698602222", **wanted, company_name="네이버웹툰") == masked
+    print("10. 국민연금 값이 있는 회사 행은 마지막 공고를 지워도 남고, 다시 등록하면 이어 쓴다")
+
 with tempfile.TemporaryDirectory() as tmp:
     settings.data_dir = pathlib.Path(tmp)
     app_db.DB_PATH = settings.data_dir / "app.db"
