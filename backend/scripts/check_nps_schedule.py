@@ -2,12 +2,14 @@
 
 실행: backend/에서 `python3 -m scripts.check_nps_schedule`
 """
+import asyncio
 import csv
 import pathlib
 import tempfile
 from datetime import date, datetime
 
 from config import settings
+from notify.format import build_message
 from services import app_db, nps_csv, nps_download, nps_schedule as sch
 
 FILE = "nps_20261224.csv"
@@ -98,6 +100,40 @@ def main():
     sch.run_once(check=no_page)
     assert sch.failures(None) == 4 and sch.next_run(now, None) == datetime(2027, 1, 10, 4, 0)
     print("6. 포털을 못 읽으면 매일 다시 확인하고, 4번이면 30일 뒤")
+
+    # 7. 실패할 때마다 알림 1건(몇 번째인지, 마지막은 더 시도하지 않음), 성공·할 일 없음은 알림 없음
+    sent = []
+
+    async def send(materials):
+        sent.append(build_message(materials, bold=lambda t: t))
+
+    def notify(run):
+        sent.clear()
+        asyncio.run(sch.run_and_notify(run=run, send=send))
+        return list(sent)
+
+    last = {"filename": "nps_20270322.csv", "next": date(2027, 4, 22)}
+
+    def broken_html():
+        raise nps_download.NpsDownloadError("<html> & 캡차")
+
+    messages = [notify(lambda: sch.run_once(check=lambda: last, download=broken_html)) for _ in range(5)]
+    assert [len(m) for m in messages] == [1, 1, 1, 1, 0], messages
+    assert "(1/4)" in messages[0][0] and "내일 새벽" in messages[0][0] and "(3/4)" in messages[2][0]
+    assert "(4/4)" in messages[3][0] and "더 시도하지 않습니다" in messages[3][0] and last["filename"] in messages[3][0]
+    assert not set("<>&") & set(messages[0][0]), messages[0]
+    portal = [notify(lambda: sch.run_once(check=no_page))[0] for _ in range(5)]
+    assert "(1/4)" in portal[0] and "30일 뒤" in portal[3] and "30일 뒤" in portal[4] and "5/4" not in portal[4], portal
+    ok = {"filename": "nps_20270422.csv", "next": date(2027, 5, 22)}
+
+    def download_ok():
+        write_csv(folder / ok["filename"])
+        nps_download._point_latest(folder / ok["filename"])
+        return folder / ok["filename"]
+
+    assert notify(lambda: sch.run_once(check=lambda: ok, download=download_ok, link=lambda: None)) == []
+    print("7. 실패할 때마다 알림 1건(몇 번째인지, 마지막은 문구 구분), 성공·할 일 없음은 알림 없음")
+    print(messages[0][0]); print("--"); print(messages[3][0])
     print("nps_schedule self-check 통과")
 
 

@@ -2,7 +2,8 @@
 연결이 갱신보다 먼저라야 이번에 생긴 회사 행도 같은 실행에서 CSV의 최신 달을 받는다.
 
 평소에는 확인하지 않고, 포털의 차기 등록 예정일 다음날부터 새 파일이 보일 때까지 매일 새벽에 확인한다. 실패하면
-하루 한 번씩 3번 더 시도하고 그 파일은 포기한다.
+하루 한 번씩 3번 더 시도하고 그 파일은 포기한다. 실패할 때마다 알림을 보낸다 — 다음 날 알림이 없으면 성공한 것으로
+읽히므로, 더 시도하지 않는 마지막 실패는 문구로 구분한다.
 
 상태를 따로 두지 않고 갱신 기록(nps_update_log.jsonl)으로 판단한다: "받았는가"가 아니라 "그 파일로 갱신에 성공한
 기록이 있는가"라서, 받은 뒤 갱신에서 실패했거나 중간에 서버가 내려가도 다시 한다. 실패 횟수도 기록의 끝에서 센다.
@@ -13,6 +14,7 @@ import logging
 from datetime import datetime, time, timedelta
 
 from config import settings
+from notify import send_notification
 from services import company_link, nps_csv, nps_download
 
 logger = logging.getLogger(__name__)
@@ -98,6 +100,34 @@ def run_once(check=nps_download.check, **steps) -> dict | None:
     return info
 
 
+def failure_notice(seen: int) -> dict | None:
+    """seen번째 이후에 남은 기록의 마지막이 실패면 알림 재료를, 아니면 None."""
+    entries = _entries()[seen:]
+    if not entries or entries[-1].get("result") != "failed":
+        return None
+    filename = entries[-1].get("file")
+    attempt = failures(filename)
+    if attempt < _MAX_ATTEMPTS:
+        progress, action = f" ({attempt}/{_MAX_ATTEMPTS})", "내일 새벽 다시 시도합니다."
+    elif filename:
+        progress, action = f" ({_MAX_ATTEMPTS}/{_MAX_ATTEMPTS})", "더 시도하지 않습니다. 직접 확인이 필요합니다."
+    else:
+        progress, action = "", f"{_GIVE_UP_WAIT.days}일 뒤에 다시 확인합니다. 직접 확인이 필요합니다."
+    # 텔레그램은 HTML로 보내서 오류 문장의 <, >, &가 남아 있으면 전송이 거절된다
+    reason = str(entries[-1].get("reason", "")).translate(str.maketrans("<>&", "()+"))
+    return {"kind": "nps_failure", "progress": progress, "file": filename, "reason": reason, "action": action}
+
+
+async def run_and_notify(run=run_once, send=send_notification) -> dict | None:
+    """run_once를 별도 스레드에서 돌리고, 이번 실행이 실패로 남으면 알린다."""
+    seen = len(_entries())
+    info = await asyncio.to_thread(run)
+    notice = failure_notice(seen)
+    if notice:
+        await send(notice)
+    return info
+
+
 async def update_loop():
     """main.py의 lifespan에서 백그라운드 태스크로 시작한다. 켜질 때는 예정일만 읽고, 갱신은 새벽에 한다."""
     try:
@@ -110,7 +140,7 @@ async def update_loop():
             wake = next_run(datetime.now(), info)
             logger.info("국민연금 다음 확인: %s", wake.isoformat(sep=" ", timespec="minutes"))
             await asyncio.sleep((wake - datetime.now()).total_seconds())
-            info = await asyncio.to_thread(run_once)
+            info = await run_and_notify()
         except Exception:
             logger.exception("국민연금 갱신 루프 오류")
             await asyncio.sleep(24 * 3600)

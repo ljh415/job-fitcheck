@@ -2,6 +2,8 @@ def build_message(materials: dict, bold) -> str:
     """알림 재료(dict)를 채널 공통 텍스트로 조립한다. bold()로 채널별 강조 문법만 주입."""
     if materials.get("kind") == "weekly_summary":
         return _build_weekly_summary(materials, bold)
+    if materials.get("kind") == "nps_failure":
+        return _build_nps_failure(materials, bold)
     return _build_analysis(materials, bold)
 
 
@@ -46,3 +48,11 @@ def _build_weekly_summary(materials: dict, bold) -> str:
         blocks.append(f"{bold('⏰ 방치된 항목 — 어떻게 진행중인가요?')}\n{items}")
 
     return "\n\n".join(blocks)
+
+
+def _build_nps_failure(materials: dict, bold) -> str:
+    lines = [bold(f"⚠️ 국민연금 갱신 실패{materials['progress']}"), materials["action"]]
+    if materials.get("file"):
+        lines.append(f"파일: {materials['file']}")
+    lines.append(f"사유: {materials['reason']}")
+    return "\n".join(lines)
