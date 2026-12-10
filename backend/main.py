@@ -23,6 +23,7 @@ from mcp_server import mcp as mcp_server
 from routers import companies, profile, qa, rag
 from routers import settings as settings_router
 from services.app_db import init_db
+from services.nps_schedule import update_loop as nps_update_loop
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 # httpx는 요청마다 전체 URL을 INFO로 찍는다 — 텔레그램 봇 토큰·슬랙/디스코드 웹훅 주소처럼 비밀이 URL에 든
@@ -53,10 +54,11 @@ async def lifespan(app: FastAPI):
     # is_healthy()에 남긴다(app_db.py). DB 손상/권한 문제로 회사 CRUD 같은 핵심
     # 기능까지 막히면 안 되기 때문 - 실패해도 앱은 정상 시작한다.
     init_db()
-    task = asyncio.create_task(companies.weekly_summary_loop())
+    tasks = [asyncio.create_task(companies.weekly_summary_loop()), asyncio.create_task(nps_update_loop())]
     async with _mcp_app.router.lifespan_context(_mcp_app):
         yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(title="Job FitCheck", version="0.1.0", lifespan=lifespan)

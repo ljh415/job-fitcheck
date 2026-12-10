@@ -123,8 +123,8 @@ def append_month(nps_data: dict, ym: str, index: dict[str, list[dict]]) -> str:
     return "updated"
 
 
-def _log(entry: dict) -> None:
-    """갱신 실행 한 번을 nps_update_log.jsonl에 한 줄로 남긴다(설정 화면이 읽는 기록)."""
+def write_log(entry: dict) -> None:
+    """갱신 실행 한 번을 nps_update_log.jsonl에 한 줄로 남긴다(services/nps_schedule.py가 읽어 다시 할지 판단한다)."""
     entry = {"at": datetime.now().isoformat(timespec="seconds"), "kind": "monthly_update", **entry}
     try:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -143,7 +143,7 @@ def update_all(csv_path) -> dict:
     try:
         month, index = load_index(csv_path, {str(p["workplace_rows"][0]["bzowrRgstNo"])[:6] for _, d in rows for p in nps.workplace_parts(d)})
     except Exception as e:
-        _log({"result": "failed", "reason": "CSV 파일 없음" if isinstance(e, FileNotFoundError) else "CSV 읽기 실패", "file": csv_path.name})
+        write_log({"result": "failed", "reason": "CSV 파일 없음" if isinstance(e, FileNotFoundError) else "CSV 읽기 실패", "file": csv_path.name})
         raise
     counts, updated_ids = Counter(), []
     for company_info_id, data in rows:
@@ -154,5 +154,5 @@ def update_all(csv_path) -> dict:
             updated_ids.append(company_info_id)
     files = sum(pension_file.apply_company(i) for i in updated_ids)  # 값이 바뀐 회사의 연결된 공고 파일도 치환한다
     summary = {"month": month, "total": len(rows), "updated": counts["updated"], "unchanged": counts["unchanged"], "not_found": counts["not_found"], "files_updated": files}
-    _log({"result": "ok", "file": csv_path.name, **summary})
+    write_log({"result": "ok", "file": csv_path.name, **summary})
     return summary

@@ -67,11 +67,12 @@ def read_page(client: httpx.Client) -> dict:
 
 
 def check(client: httpx.Client | None = None) -> dict:
-    """파일을 받지 않고 포털의 수정일·차기 등록 예정일만 읽는다."""
-    if client:
-        return read_page(client)
-    with _client() as own:
-        return read_page(own)
+    """파일을 받지 않고 포털의 수정일·차기 등록 예정일과 지금 올라와 있는 파일의 저장 이름(filename)을 읽는다."""
+    if client is None:
+        with _client() as own:
+            return check(own)
+    info = read_page(client)
+    return {**info, "filename": _file_info(client, info["detail_pk"])[1]}
 
 
 def _file_info(client: httpx.Client, detail_pk: str) -> tuple[dict, str]:

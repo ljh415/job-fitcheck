@@ -55,7 +55,7 @@ def main():
 
     # 1. 페이지에서 수정일·차기 등록 예정일을 읽는다
     got = dl.check(portal())
-    assert got["modified"] == date(2026, 11, 23) and got["next"] == date(2026, 12, 24) and got["detail_pk"] == "uddi:abc", got
+    assert got["modified"] == date(2026, 11, 23) and got["next"] == date(2026, 12, 24) and got["detail_pk"] == "uddi:abc" and got["filename"] == "nps_20261123.csv", got
     print("1. 수정일·차기 등록 예정일·데이터 식별자를 읽는다")
 
     # 2. 받기: 파일명은 포털 날짜, nps_latest는 같은 폴더 파일 이름을 가리키는 링크, 임시 파일 없음
