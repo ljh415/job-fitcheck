@@ -116,6 +116,21 @@ def main():
     assert _row("5556677778")["employee_count"] == "20명"
     print("7. 국민연금 데이터가 있는 행의 임직원 수는 사이트 재수집이 덮어쓰지 않고, 없는 행은 사이트 값으로 갱신된다")
 
+    # 8. 가려진 번호 행(etc)이 있는 회사를 전체 번호로 저장하면 그 행이 이어지고, 이름이 다르면 새 행이다
+    etc = {"source": "etc", "source_url": "u", "company_payload": None, "posting_company_payload": None}
+    masked = app_db.upsert_company_info("669860****", **etc, company_name="네이버웹툰 유한회사", aliases=["NAVER WEBTOON"])
+    app_db.set_nps_data(masked, {"x": 1}, "970명 (국민연금 기준 2026-10)")
+    app_db.record_raw_version("c", "원문 C", masked)
+    other = app_db.upsert_company_info("6698601111", **wanted, company_name="전혀다른회사")
+    assert other != masked and _row("669860****") is not None
+    same = app_db.upsert_company_info("6698602222", **wanted, company_name="네이버웹툰(주)", employee_count="51-300명")
+    row = _row("6698602222")
+    assert same == masked and _row("669860****") is None and row["company_name"] == "네이버웹툰 유한회사", row
+    assert row["nps_data"] and row["employee_count"] == "970명 (국민연금 기준 2026-10)" and app_db.latest_raw_version("c") == {"company_info_id": masked}
+    assert set(json.loads(row["source_data"])) == {"etc", "wanted"}
+    assert app_db.upsert_company_info("6698602222", **remember, company_name="네이버웹툰") == masked
+    print("8. 가려진 번호 행이 있는 회사는 전체 번호로 저장할 때 그 행을 잇고(id·국민연금 값·공고 연결 유지), 이름이 다르면 새 행")
+
 
 with tempfile.TemporaryDirectory() as tmp:
     settings.data_dir = pathlib.Path(tmp)

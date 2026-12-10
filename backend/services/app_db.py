@@ -15,6 +15,7 @@ from datetime import datetime
 import frontmatter
 
 from config import settings
+from services import nps
 
 logger = logging.getLogger(__name__)
 
@@ -416,6 +417,19 @@ def merge_company_aliases(
     return ALIAS_SEP.join(names) or None
 
 
+def _find_masked_row(conn, business_no: str, names: list[str | None]):
+    """전체 번호의 회사가 가려진 번호(앞 6자리 + ****, 번호를 안 주는 사이트의 공고로 만든 행)로 이미 있으면 그 행.
+    앞 6자리만으로는 다른 회사일 수 있어 이름(대표 이름·별칭)도 겹쳐야 한다."""
+    if "*" in business_no:
+        return None
+    row = conn.execute("SELECT * FROM company_info WHERE business_no = ?", (business_no[:6] + "****",)).fetchone()
+    if row is None:
+        return None
+    mine = {nps.normalize_name(n) for n in names} - {""}
+    theirs = {nps.normalize_name(n) for n in [row["company_name"], *(row["display_name"] or "").split(ALIAS_SEP)]}
+    return row if mine & theirs else None
+
+
 def upsert_company_info(
     business_no: str,
     source: str,
@@ -439,10 +453,13 @@ def upsert_company_info(
       지우면 안 된다). 매출 금액과 기준일은 한 쌍으로 함께 바뀐다. 단 국민연금 데이터(nps_data)가
       있는 행의 임직원 수는 국민연금 값이 기준이라 사이트 값으로 바꾸지 않는다.
     - 대표 이름(company_name)은 행이 처음 만들어질 때만 정하고, 다른 이름은 별칭(display_name)에
-      합친다. 별칭이 대표 이름과 같거나 이미 있으면 붙이지 않는다."""
+      합친다. 별칭이 대표 이름과 같거나 이미 있으면 붙이지 않는다.
+    - 같은 회사가 가려진 번호의 행으로 이미 있으면(_find_masked_row) 새 행 대신 그 행의 번호를 전체 번호로 바꾼다.
+      id가 유지돼 공고 연결과 모아 둔 국민연금 값이 남는다."""
     now = datetime.now().isoformat(timespec="seconds")
     with get_connection() as conn:
         row = conn.execute("SELECT * FROM company_info WHERE business_no = ?", (business_no,)).fetchone()
+        row = row or _find_masked_row(conn, business_no, [company_name, *(aliases or [])])
         source_data = json.loads(row["source_data"]) if row and row["source_data"] else {}
         source_data[source] = {
             "url": source_url,
@@ -461,6 +478,7 @@ def upsert_company_info(
 
         has_revenue = revenue_won is not None
         values = {
+            "business_no": business_no,
             "company_name": main_name,
             "display_name": display_name,
             # 국민연금 데이터(nps_data)가 있는 행의 임직원 수는 국민연금 값이 기준이라 사이트 값이 덮어쓰지 않는다.
@@ -481,9 +499,9 @@ def upsert_company_info(
             row_id = row["id"]
         else:
             row_id = conn.execute(
-                "INSERT INTO company_info (business_no, " + ", ".join(values) + ") VALUES (?, "
+                "INSERT INTO company_info (" + ", ".join(values) + ") VALUES ("
                 + ", ".join("?" for _ in values) + ")",
-                (business_no, *values.values()),
+                tuple(values.values()),
             ).lastrowid
         conn.commit()
         return row_id
