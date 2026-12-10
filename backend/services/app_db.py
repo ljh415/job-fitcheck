@@ -578,14 +578,19 @@ def get_company_aliases(business_no: str) -> list[str]:
 def record_raw_version(slug: str, raw_text: str, company_info_id: int | None = None) -> int:
     """공고(slug)의 원문을 버전으로 남긴다. 원문의 SHA-256이 그 공고의 가장 최근 버전과 같으면
     행을 추가하지 않고 그 행의 id를 반환하고, 다르면 새 행을 추가해 그 id를 반환한다.
-    company_info_id는 어느 회사 정보 행인지만 가리킨다(회사 정보를 안 받은 공고는 None)."""
+    company_info_id는 어느 회사 정보 행인지만 가리킨다(회사 정보를 안 받은 공고는 None).
+    그 행을 다시 쓰는데 회사 연결이 비어 있으면 이번에 받은 company_info_id를 적는다 — 처음에 회사 저장이 실패한
+    공고는 원문이 같으면 새 행이 생기지 않아, 여기서 안 적으면 재분석해도 연결되지 않는다."""
     content_hash = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
     with get_connection() as conn:
         latest = conn.execute(
-            "SELECT id, content_hash FROM posting_raw_versions WHERE slug = ? ORDER BY id DESC LIMIT 1",
+            "SELECT id, content_hash, company_info_id FROM posting_raw_versions WHERE slug = ? ORDER BY id DESC LIMIT 1",
             (slug,),
         ).fetchone()
         if latest and latest["content_hash"] == content_hash:
+            if latest["company_info_id"] is None and company_info_id is not None:
+                conn.execute("UPDATE posting_raw_versions SET company_info_id = ? WHERE id = ?", (company_info_id, latest["id"]))
+                conn.commit()
             return latest["id"]
         cur = conn.execute(
             "INSERT INTO posting_raw_versions (slug, collected_at, content_hash, raw_text, company_info_id) "

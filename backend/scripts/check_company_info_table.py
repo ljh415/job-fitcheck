@@ -132,6 +132,13 @@ def main():
     print("8. 가려진 번호 행이 있는 회사는 전체 번호로 저장할 때 그 행을 잇고(id·국민연금 값·공고 연결 유지), 이름이 다르면 새 행")
 
 
+    # 9. 같은 원문을 다시 남길 때: 비어 있던 회사 연결은 채우고, 이미 있는 연결은 바꾸거나 지우지 않는다
+    first = app_db.record_raw_version("d", "원문 D")
+    assert app_db.record_raw_version("d", "원문 D", masked) == first and app_db.latest_raw_version("d") == {"company_info_id": masked}
+    assert app_db.record_raw_version("d", "원문 D", other) == first and app_db.latest_raw_version("d") == {"company_info_id": masked}
+    assert app_db.record_raw_version("d", "원문 D") == first and app_db.latest_raw_version("d") == {"company_info_id": masked}
+    print("9. 같은 원문이면 행은 그대로이고 비어 있던 회사 연결만 채운다(있는 연결은 유지)")
+
 with tempfile.TemporaryDirectory() as tmp:
     settings.data_dir = pathlib.Path(tmp)
     app_db.DB_PATH = settings.data_dir / "app.db"
