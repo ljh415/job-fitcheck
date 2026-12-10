@@ -56,14 +56,14 @@ def main(tmp):
         pass
     print("1. CSV 읽기: 번호가 맞는 등록 사업장만(탈퇴 제외), 숫자·기준월 변환, 두 달이 섞이면 오류")
 
-    # 2. 새 달 덧붙이기: 키가 API와 같아 monthly()·문구가 그대로 읽고, 12개월만 남는다
+    # 2. 새 달 덧붙이기: 키가 API와 같아 monthly()·문구가 그대로 읽고, 옛 달은 남는다(누적)
     data = make_nps_data("주식회사마키나락스", "441860")
     assert nps_csv.append_month(data, month, index) == "updated"
     months = nps.monthly(data)
-    assert months[0] == {"ym": "202611", "members": 190, "acquired": 5, "lost": 1} and len(months) == 12
-    assert months[-1]["ym"] == "202512" and "202511" not in data["detail"] and len(data["workplace_rows"]) == 12
+    assert months[0] == {"ym": "202611", "members": 190, "acquired": 5, "lost": 1} and len(months) == 13
+    assert months[-1]["ym"] == "202511" and len(data["period"]) == 13 and len(data["workplace_rows"]) == 13
     assert nps.employee_count_text(data) == "190명 (국민연금 기준 2026-11)" and nps.workplace_names(data) == ["주식회사마키나락스"]
-    print("2. 새 달 덧붙이기: monthly()·인원 문구가 그대로 읽고 가장 오래된 달은 빠져 12개월 유지")
+    print("2. 새 달 덧붙이기: monthly()·인원 문구가 그대로 읽고 옛 달은 남아 13개월로 누적")
 
     # 3. 같은 달 다시, 더 오래된 달은 건드리지 않는다
     before = copy.deepcopy(data)

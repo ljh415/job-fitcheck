@@ -18,7 +18,6 @@ from services import app_db, nps, pension_file
 logger = logging.getLogger(__name__)
 
 LOG_FILE = "nps_update_log.jsonl"
-_MONTHS = 12
 # CSV 헤더는 "사업장가입상태코드 1 등록 2 탈퇴"처럼 설명이 붙어 있어 앞부분으로 찾는다.
 _HEADERS = {"month": "자료생성년월", "name": "사업장명", "number": "사업자등록번호",
             "status": "사업장가입상태코드", "members": "가입자수", "acquired": "신규취득자수", "lost": "상실가입자수"}
@@ -100,7 +99,8 @@ def build_from_csv(csv_path, names: list[str | None], business_no: str) -> dict 
 def append_month(nps_data: dict, ym: str, index: dict[str, list[dict]]) -> str:
     """nps_data(사업장 한 곳, 또는 합산 번호의 여러 곳)에 ym 달 값을 덧붙인다. 돌려주는 상태:
     "updated"(덧붙임) | "unchanged"(이미 그 달 이후 값이 있어 건드리지 않음) | "not_found"(CSV에서 사업장을 못 찾음).
-    합산 번호는 사업장 중 하나라도 못 찾으면 합계가 틀어지므로 아무것도 바꾸지 않는다. 최근 12개월만 남긴다."""
+    합산 번호는 사업장 중 하나라도 못 찾으면 합계가 틀어지므로 아무것도 바꾸지 않는다.
+    옛 달은 지우지 않고 누적한다(API는 1년치만 주고 CSV는 한 달분이다)."""
     picked = []
     parts = nps.workplace_parts(nps_data)
     for part in parts:
@@ -120,10 +120,6 @@ def append_month(nps_data: dict, ym: str, index: dict[str, list[dict]]) -> str:
         part["detail"][ym] = {"wkplNm": row["wkplNm"], "bzowrRgstNo": row["bzowrRgstNo"], "jnngpCnt": row["members"], "source": "csv"}
         part["period"][ym] = {"nwAcqzrCnt": row["acquired"], "lssJnngpCnt": row["lost"], "source": "csv"}
         part["workplace_rows"].insert(0, {"wkplNm": row["wkplNm"], "bzowrRgstNo": row["bzowrRgstNo"], "dataCrtYm": ym, "source": "csv"})
-        keep = sorted(part["detail"], reverse=True)[:_MONTHS]
-        part["detail"] = {k: part["detail"][k] for k in keep}
-        part["period"] = {k: part["period"][k] for k in keep if k in part["period"]}
-        part["workplace_rows"] = [r for r in part["workplace_rows"] if r["dataCrtYm"] in keep]
     return "updated"
 
 

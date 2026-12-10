@@ -84,7 +84,7 @@ def main():
     got = nps_fill.fill_months(saved, lookup=fake_lookup(rows_for(NAME, "441860", first_ym=202609, months=14)))
     data = app_db.get_company_row(row["id"])["nps_data"]
     months = nps.monthly(data)
-    assert got == "ok" and len(months) == 12 and months[0]["ym"] == "202611" and months[0]["members"] == 190 and nps_fill.MONTHS_STATUS not in data, (got, months[:2])
+    assert got == "ok" and len(months) == 13 and months[0]["ym"] == "202611" and months[0]["members"] == 190 and nps_fill.MONTHS_STATUS not in data, (got, months[:2])
     print("4. API 12개월 + CSV 당월 덧붙임(API가 한 달 늦어도 최신월 유지), 표시 제거")
 
     # 5. API가 12개월 미만만 주면 "API 제공분만" 표시, 재분석에서 다시 부르지 않는다

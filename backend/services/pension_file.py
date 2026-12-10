@@ -17,9 +17,10 @@ _EMPLOYEE_ROW = re.compile(r"^(\|\s*임직원 수\s*\|)[^\n]*$", re.MULTILINE)
 
 
 def _pension_field(nps_data: dict) -> dict | None:
-    """머리말 `pension` 값. 월별 값이 없으면 None. None인 칸은 넣지 않는다(YAML을 단순하게 유지)."""
+    """머리말 `pension` 값. 월별 값이 없으면 None. None인 칸은 넣지 않는다(YAML을 단순하게 유지).
+    DB에는 달이 누적되지만 파일(화면)에는 최근 12개월만 넣는다."""
     months = []
-    for m in nps.monthly(nps_data):
+    for m in nps.monthly(nps_data)[:nps._MONTHS]:
         months.append({"ym": m["ym"], **{k: m[k] for k in ("members", "acquired", "lost") if m[k] is not None}})
     if not months:
         return None

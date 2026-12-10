@@ -78,6 +78,15 @@ def main():
     assert storage.read_company("가__a").frontmatter.pension["months_status"] == "api_limited"
     print("3. 값이 달라지면 다시 치환하고 마커(months_status)도 머리말에 들어간다")
 
+    # 3-1. DB에 12개월보다 많이 쌓여도 파일에는 최근 12개월만
+    data["detail"]["202401"], data["period"]["202401"] = data["detail"]["202610"], data["period"]["202610"]
+    app_db.set_nps_data(ci, data, None)
+    assert len(nps.monthly(app_db.get_company_row(ci)["nps_data"])) == 13
+    assert pension_file.apply("가__a") == "unchanged"
+    p = storage.read_company("가__a").frontmatter.pension
+    assert len(p["months"]) == 12 and p["base_month"] == "202610" and p["months"][-1]["ym"] != "202401"
+    print("3-1. DB에 13개월이 쌓여도 파일에는 최근 12개월만 들어간다")
+
     # 4. 연결 없음·국민연금 값 없음·파일 없음은 건드리지 않는다
     post("나__a", "나나", None)
     post("다__a", "다다", "2222222222")
