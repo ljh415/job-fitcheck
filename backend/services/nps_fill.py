@@ -65,21 +65,23 @@ def _mark_failed(row: dict, status: str = FAILED) -> None:
 
 def _keep_stored_months(data: dict, stored: dict | None) -> None:
     """stored에만 있는 달을 data에 옮긴다(같은 달은 data 값). API는 CSV보다 늦고 최근 1년만 줘서, 덮어쓰면 CSV로 쌓아 둔
-    달이 사라지고 다시 구할 수 없다. 사업장이 여럿(합산 번호)이면 이름이 같은 사업장끼리 합친다."""
+    달이 사라지고 다시 구할 수 없다. 이름이 같은 사업장끼리 합치고, stored에만 있는 사업장은 그대로 남긴다."""
     if not stored:
         return
-    parts = nps.workplace_parts(data)
     old = {nps.normalize_name(p["workplace_rows"][0]["wkplNm"]): p for p in nps.workplace_parts(stored)}
-    for part in parts:
-        before = old.get(nps.normalize_name(part["workplace_rows"][0]["wkplNm"]))
-        if before is None and len(parts) == 1 and len(old) == 1:
-            before = next(iter(old.values()))  # 사업장 한 곳끼리는 이름이 바뀌었어도 같은 곳이다
+    new = [dict(p) for p in nps.workplace_parts(data)]
+    single = len(new) == 1 and len(old) == 1  # 사업장 한 곳끼리는 이름이 바뀌었어도 같은 곳이다
+    for part in new:
+        before = old.pop(nps.normalize_name(part["workplace_rows"][0]["wkplNm"]), None)
+        if before is None and single:
+            before = old.popitem()[1]
         if before is None:
             continue
         rows = {str(r["dataCrtYm"]): r for r in before["workplace_rows"] + part["workplace_rows"]}
         part["workplace_rows"] = [rows[ym] for ym in sorted(rows, reverse=True)]
         part["detail"] = {**before["detail"], **part["detail"]}
         part["period"] = {**before["period"], **part["period"]}
+    nps.set_parts(data, new + list(old.values()))
 
 
 def fill_months(row: dict, lookup=nps.lookup_names, wait=time.sleep) -> str:

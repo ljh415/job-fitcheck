@@ -71,26 +71,23 @@ def main(tmp):
     assert nps_csv.append_month(data, "202509", index) == "unchanged" and data == before
     print("3. 같은 달 재적용·더 오래된 달은 unchanged(중복·역행 없음)")
 
-    # 4. 합산 번호(사업장 둘): 둘 다 덧붙이고 합계가 맞다, 하나라도 못 찾으면 아무것도 바꾸지 않는다
-    sk = make_nps_data("SK이노베이션", "101863", 1504)
-    sk_es = make_nps_data("SK이노베이션(주) E&S", "101863", 547)
-
-    def sk_pair():
-        return {"fetched_at": "x", "query": {}, "workplaces": [
-            {k: copy.deepcopy(sk[k]) for k in ("workplace_rows", "detail", "period")},
-            {k: copy.deepcopy(sk_es[k]) for k in ("workplace_rows", "detail", "period")}]}
-
-    merged = sk_pair()
-    write_csv(tmp / "sk.csv", "2026-11", [("SK이노베이션", "101863", 1510, 9, 3), ("SK이노베이션(주) E&S", "101863", 550, 2, 1)])
-    m, idx = nps_csv.load_index(tmp / "sk.csv", {"101863"})
-    assert nps_csv.append_month(merged, m, idx) == "updated"
-    assert nps.monthly(merged)[0] == {"ym": "202611", "members": 2060, "acquired": 11, "lost": 4}
-    write_csv(tmp / "sk_half.csv", "2026-11", [("SK이노베이션", "101863", 1510, 9, 3)])
-    m, idx = nps_csv.load_index(tmp / "sk_half.csv", {"101863"})
-    again = sk_pair()
-    snapshot = copy.deepcopy(again)
-    assert nps_csv.append_month(again, m, idx) == "not_found" and again == snapshot
-    print("4. 합산 번호는 두 사업장 모두 덧붙여 합계가 맞고, 하나라도 못 찾으면 아무것도 바꾸지 않는다")
+    # 4. 사업장 여럿: 새 달에 등록된 곳을 다시 모은다 — 새 사업장은 추가, 없어진 곳은 옛 달만 남고 갱신은 계속된다
+    write_csv(tmp / "sk10.csv", "2026-10", [("SK이노베이션", "101863", 1504, 9, 3), ("SK이노베이션(주) E&S", "101863", 547, 2, 1),
+                                            ("무관한회사", "101863", 40, 0, 0), ("SK이노베이션 탈퇴지점", "101863", 5, 0, 0, "2")])
+    built = nps_csv.build_from_csv(tmp / "sk10.csv", ["SK이노베이션(주)"], "1018630000")
+    assert nps.monthly(built)[0]["members"] == 2051 and nps.workplace_names(built) == ["SK이노베이션", "SK이노베이션(주) E&S"]
+    by_name = nps_csv.lookup_by_names(tmp / "sk10.csv", ["SK이노베이션"])
+    assert by_name["status"] == "matched" and nps.monthly(by_name["nps_data"])[0]["members"] == 2051
+    write_csv(tmp / "sk11.csv", "2026-11", [("SK이노베이션", "101863", 1510, 9, 3), ("SK이노베이션 새지점", "101863", 30, 30, 0)])
+    m, idx = nps_csv.load_index(tmp / "sk11.csv", {"101863"})
+    assert nps_csv.append_month(built, m, idx) == "updated"
+    assert [(x["ym"], x["members"]) for x in nps.monthly(built)] == [("202611", 1540), ("202610", 2051)], nps.monthly(built)
+    assert len(built["workplaces"]) == 3 and nps.workplace_names(built)[0] == "SK이노베이션"
+    write_csv(tmp / "sk_none.csv", "2026-12", [("무관한회사", "101863", 40, 0, 0)])
+    m, idx = nps_csv.load_index(tmp / "sk_none.csv", {"101863"})
+    snapshot = copy.deepcopy(built)
+    assert nps_csv.append_month(built, m, idx) == "not_found" and built == snapshot
+    print("4. 사업장 여럿은 합산하고, 새 곳 추가·없어진 곳은 옛 달만, 회사 사업장이 하나도 없으면 그대로 둔다")
 
     # 5. 이름 표기가 API와 달라도 같은 사업장으로 찾는다(더스윙), 이름이 바뀐 단독 사업장도 찾는다, 후보가 여럿이면 못 찾음
     swing = make_nps_data("주식회사더스윙(TheSwingCO.,LTD)", "880880", 103)
@@ -108,8 +105,8 @@ def main(tmp):
     dup = make_nps_data("같은이름", "666666", 10)
     write_csv(tmp / "dup.csv", "2026-11", [("같은이름", "666666", 5, 0, 0), ("같은이름", "666666", 6, 0, 0)])
     m, idx = nps_csv.load_index(tmp / "dup.csv", {"666666"})
-    assert nps_csv.append_month(dup, m, idx) == "not_found"
-    print("5. 표기가 달라도 같은 이름이면 찾고, 단독 사업장은 이름이 바뀌어도 찾고, 후보가 여럿이거나 같은 이름이 중복이면 못 찾음")
+    assert nps_csv.append_month(dup, m, idx) == "updated" and nps.monthly(dup)[0]["members"] == 11
+    print("5. 표기가 달라도 같은 이름이면 찾고, 단독 사업장은 이름이 바뀌어도 찾고, 후보가 여럿이면 못 찾고, 같은 이름 중복은 더한다")
 
     # 6. 전체 갱신: 임시 DB의 행들을 갱신하고 인원 문구를 바꾸며 결과와 기록 한 줄을 남긴다
     def add(business_no, name, nd):

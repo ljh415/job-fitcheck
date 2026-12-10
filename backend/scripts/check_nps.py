@@ -72,12 +72,20 @@ def main():
     assert got["status"] == "matched" and len(got["nps_data"]["detail"]) == 12, got["status"]
     print("3. 월마다 표기가 다른 같은 사업장은 하나로 이어 붙어 12개월이 된다")
 
-    # 4. 같은 번호에 현장 사업장이 섞여도 이름이 정확히 같은 본사로 확정, 이름이 다 다르면 여럿
+    # 4. 본사와 현장은 함께 확정, 본사 이름이 없어도 회사명으로 시작하면 확정, 회사명과 무관한 이름뿐이면 여럿
     rows = rows_for("코오롱글로벌", "120815", months=3) + rows_for("코오롱글로벌 광주현장", "120815", months=3, seq0=2000)
-    assert nps.lookup("코오롱글로벌(주)", "1208150012", call=FakeApi(rows))["status"] == "matched"
+    assert len(nps.lookup("코오롱글로벌(주)", "1208150012", call=FakeApi(rows))["nps_data"]["workplaces"]) == 2
     rows = rows_for("코오롱글로벌 광주현장", "120815", months=3) + rows_for("코오롱글로벌 부산현장", "120815", months=3, seq0=2000)
-    assert nps.lookup("코오롱글로벌(주)", "1208150012", call=FakeApi(rows))["status"] == "ambiguous"
-    print("4. 같은 번호에 여러 사업장이면 이름이 정확히 같은 곳만 확정, 없으면 여럿")
+    assert len(nps.lookup("코오롱글로벌(주)", "1208150012", call=FakeApi(rows))["nps_data"]["workplaces"]) == 2
+    rows = rows_for("무관한회사 코오롱", "120815", months=3) + rows_for("다른회사 코오롱", "120815", months=3, seq0=2000)
+    assert nps.lookup("코오롱", "1208150012", call=FakeApi(rows))["status"] == "ambiguous"
+    print("4. 본사·현장을 함께 확정, 회사명과 무관한 이름뿐이면 여럿")
+
+    # 구분자로 끊기거나 사업장 말로 끝나면 같은 회사, 다른 단어가 바로 붙으면 별도 회사
+    for workplace in ("한화에어로스페이스보은사업장", "한화에어로스페이스(주)-장교동", "한화에어로스페이스 (주)-임원", "한화에어로스페이스(주)원주공장", "（주）한화에어로스페이스"):
+        assert nps.is_workplace_of(workplace, "한화에어로스페이스(주)"), workplace
+    assert nps.is_workplace_of("SK온(주) 엔무브", "에스케이온주식회사") and nps.is_workplace_of("씨제이올리브영주식회사-비정규", "CJ올리브영")
+    assert not nps.is_workplace_of("주식회사 그렙게임즈", "(주)그렙") and not nps.is_workplace_of("노타리", "노타")
 
     # 5. 번호 없이 이름만: 이름이 정확히 같은 사업장이 한 곳이면 확정, 번호가 다른 둘이면 여럿, 부분 일치뿐이면 없음
     one = rows_for("노타", "694880", months=3) + rows_for("노타리", "111111", months=3, seq0=2000)
@@ -154,23 +162,25 @@ def main():
     assert nps.lookup("SK이노베이션", None, call=api)["status"] == "none" and api.terms == ["에스케이이노베이션"]
     print("12. 재검색은 번호가 있고 첫 검색이 0건이며 검색어가 달라질 때만(그 외 검색 1회)")
 
-    # 13. 합산 번호(101863): 같은 번호의 사업장을 모두 확정하고 가입자를 더한다, 다른 번호는 기존 규칙(이름이 같은 한 곳)
-    sk = rows_for("SK이노베이션", "101863", months=14) + rows_for("SK이노베이션(주) E&S", "101863", months=14, seq0=2000)
+    # 13. 번호가 있으면 이름이 회사명으로 시작하는 사업장을 모두 더한다(같은 번호의 무관한 회사·탈퇴 사업장은 제외)
+    sk = rows_for("SK이노베이션", "101863", months=14) + rows_for("SK이노베이션(주) E&S", "101863", months=14, seq0=2000) \
+        + rows_for("무관한회사", "101863", months=14, seq0=3000) \
+        + [{**r, "wkplJnngStcd": "2"} for r in rows_for("SK이노베이션 탈퇴지점", "101863", months=14, seq0=4000)]
     api = FakeApi(sk, members=lambda r: 547 if "E&S" in r["wkplNm"] else 1504, latin_blind=True)
     got = nps.lookup("SK이노베이션(주)", "1018630000", call=api)
     data = got["nps_data"]
     assert got["status"] == "matched" and api.terms == ["에스케이이노베이션", "이노베이션"] and len(data["workplaces"]) == 2, (got["status"], api.terms)
     assert nps.employee_count_text(data) == "2051명 (국민연금 기준 2026-10)" and nps.monthly(data)[0] == {"ym": "202610", "members": 2051, "acquired": 6, "lost": 2}
-    assert sorted(nps.workplace_names(data)) == ["SK이노베이션", "SK이노베이션(주) E&S"] and api.calls.count("getDetailInfoSearchV2") == 24
-    # 한 사업장에 없는 달은 합산에서 빼서 인원이 적게 나오지 않게 한다
-    sk2 = rows_for("SK이노베이션", "101863", months=14) + [r for r in rows_for("SK이노베이션(주) E&S", "101863", months=14, seq0=2000) if r["dataCrtYm"] != "202610"]
-    got = nps.lookup("SK이노베이션(주)", "1018630000", call=FakeApi(sk2, latin_blind=True))
-    assert nps.monthly(got["nps_data"])[0]["ym"] == "202609"
-    # 합산 번호가 아니면 사업장이 둘이어도 합산하지 않는다
-    other = rows_for("코오롱글로벌", "120815", months=3) + rows_for("코오롱글로벌 광주현장", "120815", months=3, seq0=2000)
-    got = nps.lookup("코오롱글로벌(주)", "1208150012", call=FakeApi(other))
-    assert "workplaces" not in got["nps_data"] and nps.workplace_names(got["nps_data"]) == ["코오롱글로벌"]
-    print("13. 합산 번호는 같은 번호 사업장을 모두 더하고(1,504+547=2,051), 빠진 달은 제외, 다른 번호는 합산 안 함")
+    assert nps.workplace_names(data) == ["SK이노베이션", "SK이노베이션(주) E&S"] and api.calls.count("getDetailInfoSearchV2") == 24
+    # 없어진 사업장은 있던 달에만 더하고, 회사 최근 12개월보다 옛 달은 받지 않는다
+    closed = rows_for("마키나", "441860", months=14) + rows_for("마키나 옛현장", "441860", first_ym=202601, months=14, seq0=2000)
+    got = nps.lookup("마키나", "4418600000", call=FakeApi(closed))
+    months = {m["ym"]: m["members"] for m in nps.monthly(got["nps_data"])}
+    assert len(months) == 12 and min(months) == "202511" and months["202610"] == 100 and months["202601"] == 200, months
+    # 번호가 없으면 이름이 정확히 같은 곳만 본다
+    got = nps.lookup("SK이노베이션", None, call=FakeApi(rows_for("에스케이이노베이션", "101863", months=2) + rows_for("에스케이이노베이션지점", "101863", months=2, seq0=2000)))
+    assert got["status"] == "matched" and "workplaces" not in got["nps_data"]
+    print("13. 번호가 있으면 회사명으로 시작하는 사업장을 합산(탈퇴·무관 회사 제외), 없어진 곳은 있던 달만, 번호 없으면 정확히 같은 곳만")
 
     print("nps self-check 통과")
 
