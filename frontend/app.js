@@ -1005,6 +1005,19 @@ function pensionYm(ym) {
 
 function pensionNum(v) { return v === undefined || v === null ? '-' : String(Number(v)); }
 
+// 저장된 달(최신 먼저)을 오래된 순으로 바꾸고 빠진 달도 자리를 둔다. 자리가 없으면 그래프에서 두 달 간격이
+// 한 달처럼 보이고, 증감률이 전월이 아닌 달과 비교된다.
+function pensionSeries(months) {
+  const index = ym => { const d = String(ym).replace(/\D/g, ''); return Number(d.slice(0, 4)) * 12 + Number(d.slice(4, 6)) - 1; };
+  const byIndex = new Map(months.map(m => [index(m.ym), m]));
+  const keys = [...byIndex.keys()];
+  const out = [];
+  for (let i = Math.min(...keys); i <= Math.max(...keys); i++) {
+    out.push(byIndex.get(i) || { ym: `${Math.floor(i / 12)}${String(i % 12 + 1).padStart(2, '0')}`, missing: true });
+  }
+  return out;
+}
+
 function pensionChartSvg(ms) {
   const lMax = pensionAxisMax(Math.max(...ms.map(m => m.members || 0)));
   const rMax = pensionAxisMax(Math.max(...ms.map(m => Math.max(m.acquired || 0, m.lost || 0))) * 1.6);
@@ -1038,14 +1051,14 @@ function pensionChartSvg(ms) {
 }
 
 function pensionChipHtml(fm) {
-  const p = fm.pension, ms = p.months.slice().reverse();
+  const p = fm.pension, ms = pensionSeries(p.months);
   const last = ms[ms.length - 1], prev = ms[ms.length - 2];
   const pct = prev && prev.members > 0 && last.members != null ? (last.members - prev.members) / prev.members * 100 : null;
   const month = `${Number(String(last.ym).slice(4, 6))}월`;
   const kpi = (label, value, extra = '') =>
     `<div class="pension-kpi"><div class="pension-kpi-label">${label}</div><div class="pension-kpi-value">${value}<span class="pension-kpi-extra">${extra}</span></div></div>`;
   const noteFn = PENSION_NOTES[p.months_status];
-  const note = noteFn ? noteFn(ms.length) : '';
+  const note = noteFn ? noteFn(p.months.length) : '';
   return `<span class="export-dropdown-wrap pension-wrap" id="pension-wrap">
     <button type="button" class="chip chip-pension" data-action="toggle-pension" aria-expanded="false">${escHtml(fm.employee_count)} ▾</button>
     <div class="export-dropdown-panel pension-panel hidden" id="pension-panel">
@@ -1065,7 +1078,7 @@ function pensionChipHtml(fm) {
 function initPensionPanel(pension) {
   const panel = document.getElementById('pension-panel');
   if (!panel) return;
-  const ms = pension.months.slice().reverse();
+  const ms = pensionSeries(pension.months);
   const tip = panel.querySelector('.pension-tip'), cursor = panel.querySelector('.pension-cursor'), dotOn = panel.querySelector('.pension-dot-on');
   const hide = () => { tip.style.display = 'none'; cursor.style.display = 'none'; dotOn.style.display = 'none'; };
   panel.addEventListener('mousemove', (e) => {
@@ -1073,8 +1086,9 @@ function initPensionPanel(pension) {
     if (!hit) { hide(); return; }
     const m = ms[Number(hit.dataset.i)], x = Number(hit.dataset.x), cy = Number(hit.dataset.cy);
     cursor.setAttribute('x1', x); cursor.setAttribute('x2', x); cursor.style.display = '';
-    dotOn.setAttribute('cx', x); dotOn.setAttribute('cy', cy); dotOn.style.display = '';
-    tip.innerHTML = `<div class="pension-tip-head">${pensionYm(m.ym)}</div><div class="pension-tip-body">가입자: ${pensionNum(m.members)}명<br>입사자: ${pensionNum(m.acquired)}명<br>퇴사자: ${pensionNum(m.lost)}명</div>`;
+    dotOn.setAttribute('cx', x); dotOn.setAttribute('cy', cy); dotOn.style.display = m.missing ? 'none' : '';
+    const body = m.missing ? '데이터 없음' : `가입자: ${pensionNum(m.members)}명<br>입사자: ${pensionNum(m.acquired)}명<br>퇴사자: ${pensionNum(m.lost)}명`;
+    tip.innerHTML = `<div class="pension-tip-head">${pensionYm(m.ym)}</div><div class="pension-tip-body">${body}</div>`;
     const right = x / PENSION_W > 0.6;
     tip.style.left = `${x / PENSION_W * 100}%`;
     tip.style.top = `${cy / PENSION_H * 100 + 6}%`;
