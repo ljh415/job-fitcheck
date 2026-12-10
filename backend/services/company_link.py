@@ -49,13 +49,15 @@ def _find_by_workplace(prefix: str, workplace_names: set[str], rows: list[dict])
     return None
 
 
-def before_eval(extracted: dict, company_info: dict | None, source_url: str | None, existing_slug: str | None) -> tuple[str | None, dict | None]:
+def before_eval(extracted: dict, company_info: dict | None, source_url: str | None, existing_slug: str | None,
+                ai_names: list[str | None] | tuple = ()) -> tuple[str | None, dict | None, dict | None]:
     """본문 생성·적합도 평가에 넣을 국민연금 임직원 문구를 찾는다(저장하지 않는다 — LLM 호출이 실패해도 회사 행이 남으면 안 된다).
 
     순서는 DB, 없으면 CSV 당월이다. 번호가 있으면 번호로, 없으면(etc) 이름으로 찾는다.
-    돌려주는 값은 (문구 또는 None, etc 연결용 조회 결과). 뒤의 값은 아직 연결 안 된 etc 공고일 때만 있고,
-    저장 뒤 link_posting에 넘긴다(CSV를 두 번 읽지 않는다)."""
-    data, found = None, None
+    돌려주는 값은 (문구 또는 None, etc 연결용 조회 결과, 번호로 CSV를 읽은 결과). 뒤의 둘은 저장 단계에 넘겨
+    CSV를 두 번 읽지 않는다. etc 결과는 아직 연결 안 된 etc 공고일 때만 있고 link_posting에 넘긴다. 번호 결과는
+    CSV를 읽었을 때만 {"nps_data": 값 또는 None}이고 nps_fill.on_registered에 넘긴다."""
+    data, found, by_number = None, None, None
     business_no = (company_info or {}).get("business_no")
     names = [extracted.get("company_name"), extracted.get("display_name")]
     prior = app_db.latest_raw_version(existing_slug) if existing_slug and not business_no else None
@@ -64,7 +66,10 @@ def before_eval(extracted: dict, company_info: dict | None, source_url: str | No
         row = app_db.get_company_row(business_no=business_no)
         data = row and row["nps_data"]
         if not data and path:
-            data = nps_csv.build_from_csv(path, [company_info.get("company_name"), *names], business_no)
+            # 이 결과가 저장 단계의 조회를 대신하므로, 저장 뒤 행이 갖게 될 이름을 모두 넣는다
+            stored = [row["company_name"], *(row["display_name"] or "").split(app_db.ALIAS_SEP)] if row else []
+            data = nps_csv.build_from_csv(path, [*stored, company_info.get("company_name"), *names, *ai_names], business_no)
+            by_number = {"nps_data": data}
     elif prior and prior["company_info_id"] is not None:
         row = app_db.get_company_row(prior["company_info_id"])
         data = row and row["nps_data"]
@@ -77,7 +82,7 @@ def before_eval(extracted: dict, company_info: dict | None, source_url: str | No
         elif not targets and path:
             found = nps_csv.lookup_by_names(path, names)
             data = found["nps_data"]
-    return (nps.employee_count_text(data) if data else None), found
+    return (nps.employee_count_text(data) if data else None), found, by_number
 
 
 def link_posting(version_id: int, slug: str, fm, lookup) -> tuple[str, int | None]:

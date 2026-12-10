@@ -104,8 +104,23 @@ async def main():
     assert seen["eval"].startswith("190명") and registered == [link_of(record.slug)], (seen, registered)
     print("6. 번호 있는 새 회사: CSV 값이 평가에 들어가고, 평가 실패 때는 회사 행이 남지 않는다")
 
+    # 7. 번호 있는 새 회사는 CSV를 평가 전에 한 번만 읽고, 그 결과를 저장한다(못 찾은 경우도 다시 읽지 않는다)
+    reads, original = [], nps_csv.load_index
+    nps_csv.load_index = lambda *a, **kw: reads.append(a) or original(*a, **kw)
+    nps_fill.on_registered, nps_fill.fill_months = real_registered, lambda row, **kw: None
+    try:
+        for name, number, found in (("새회사", "1234565555", True), ("없는회사", "7777775555", False)):
+            reads.clear()
+            record = await register(name, url="https://www.wanted.co.kr/wd/2", company_info={**info, "business_no": number, "company_name": name})
+            await asyncio.gather(*list(nps_fill._tasks))
+            row = app_db.get_company_row(link_of(record.slug))
+            assert len(reads) == 1 and bool(row["nps_data"]) == found, (name, len(reads), row["nps_data"])
+    finally:
+        nps_csv.load_index, nps_fill.on_registered = original, fake_registered
+    print("7. 번호 있는 새 회사는 CSV를 한 번만 읽고 그 결과를 저장한다")
 
-async def fake_registered(company_info_id):
+
+async def fake_registered(company_info_id, csv_result=None):
     registered.append(company_info_id)
 
 
@@ -122,6 +137,7 @@ with tempfile.TemporaryDirectory() as tmp:
     settings.companies_dir.mkdir(parents=True, exist_ok=True)
     app_db.DB_PATH = settings.data_dir / "app.db"
     app_db.init_db()
+    real_registered = nps_fill.on_registered
     nps_fill.on_registered = fake_registered
     companies.company_analysis.evaluate_fit_structured = fake_eval
     companies.fetch_jobplanet_score = fake_jobplanet

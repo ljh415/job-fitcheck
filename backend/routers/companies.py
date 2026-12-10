@@ -597,10 +597,10 @@ async def _process_company(
     scraper.apply_company_page_values(extracted, company_info)
 
     # 국민연금 임직원 수가 있으면 사이트·AI 값 대신 넣어 본문 생성과 적합도 평가가 그 값을 보게 한다.
-    etc_found = None
+    etc_found = number_found = None
     try:
-        pension_text, etc_found = await asyncio.to_thread(
-            company_link.before_eval, extracted, company_info, source_url, existing_slug)
+        pension_text, etc_found, number_found = await asyncio.to_thread(
+            company_link.before_eval, extracted, company_info, source_url, existing_slug, ai_names)
         if pension_text:
             extracted["employee_count"] = pension_text
     except Exception as e:
@@ -734,7 +734,7 @@ async def _process_company(
         except Exception as e:
             logger.warning("etc 공고 회사 연결 실패 (slug=%s): %s", slug, e)
     if company_info_id is not None:
-        await nps_fill.on_registered(company_info_id)
+        await nps_fill.on_registered(company_info_id, number_found)
         # 국민연금 값을 공고 파일에 치환한다(재분석은 LLM이 본문을 새로 써서 사이트 값이 돌아오므로 맨 뒤에서 한다).
         # 응답·알림이 치환된 값을 쓰도록 파일을 다시 읽는다.
         record = await _refresh_pension(slug, record)

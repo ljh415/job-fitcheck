@@ -33,16 +33,20 @@ def _names(row: dict) -> list[str]:
     return [n for n in [row["company_name"]] + (row["display_name"] or "").split(app_db.ALIAS_SEP) if n]
 
 
-def fill_current_month(row: dict) -> bool:
-    """CSV 당월 값을 값이 없는 회사 행에 넣는다. 넣었으면 True. CSV가 없거나 사업장을 못 찾으면 False."""
-    path = latest_csv()
-    if path is None:
-        return False
-    try:
-        data = nps_csv.build_from_csv(path, _names(row), row["business_no"])
-    except (OSError, ValueError) as e:
-        logger.warning("국민연금 CSV 읽기 실패 (%s): %s", path.name, e)
-        return False
+def fill_current_month(row: dict, csv_result: dict | None = None) -> bool:
+    """CSV 당월 값을 값이 없는 회사 행에 넣는다. 넣었으면 True. CSV가 없거나 사업장을 못 찾으면 False.
+    csv_result({"nps_data": 값 또는 None})는 평가 전에 이미 CSV를 읽은 결과이고, 있으면 다시 읽지 않는다."""
+    if csv_result is not None:
+        data = csv_result["nps_data"]
+    else:
+        path = latest_csv()
+        if path is None:
+            return False
+        try:
+            data = nps_csv.build_from_csv(path, _names(row), row["business_no"])
+        except (OSError, ValueError) as e:
+            logger.warning("국민연금 CSV 읽기 실패 (%s): %s", path.name, e)
+            return False
     if data is None:
         return False
     app_db.set_nps_data(row["id"], data, nps.employee_count_text(data), nps.workplace_names(data)[0])
@@ -133,14 +137,14 @@ def _needs_months(nps_data: dict | None) -> bool:
     return status in (FAILED, NO_KEY) or (status != API_LIMITED and len(nps.monthly(nps_data)) < nps._MONTHS)
 
 
-async def on_registered(company_info_id: int) -> None:
+async def on_registered(company_info_id: int, csv_result: dict | None = None) -> None:
     """등록·재분석이 company_info 행을 정한 뒤 부른다. 값이 없으면 CSV 당월을 채우고, 12개월이 안 되면 12개월 채우기를
     백그라운드로 띄운다. 어떤 실패도 등록을 막지 않는다."""
     try:
         row = await asyncio.to_thread(app_db.get_company_row, company_info_id)
         if row is None:
             return
-        if not row["nps_data"] and await asyncio.to_thread(fill_current_month, row):
+        if not row["nps_data"] and await asyncio.to_thread(fill_current_month, row, csv_result):
             row = await asyncio.to_thread(app_db.get_company_row, company_info_id)
         if _needs_months(row["nps_data"]) and row["id"] not in _in_flight:
             _in_flight.add(row["id"])
