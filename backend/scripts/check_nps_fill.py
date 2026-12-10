@@ -33,13 +33,13 @@ def fake_lookup(rows, members=None):
     return lambda names, bno: nps.lookup_names(names, bno, call=FakeApi(rows, members=members))
 
 
-def run_registered(company_info_id, is_new, lookup, waits=None):
+def run_registered(company_info_id, lookup, waits=None):
     """on_registered를 부르고 띄운 백그라운드 채우기가 끝날 때까지 기다린다(가짜 조회·대기 없음으로 바꿔서)."""
     original = nps_fill.fill_months
     nps_fill.fill_months = lambda row, **kw: original(row, lookup=lookup, wait=(waits.append if waits is not None else lambda s: None))
 
     async def go():
-        await nps_fill.on_registered(company_info_id, is_new)
+        await nps_fill.on_registered(company_info_id)
         started = len(nps_fill._tasks)
         await asyncio.gather(*list(nps_fill._tasks))
         return started
@@ -92,7 +92,7 @@ def main():
     got = nps_fill.fill_months(short, lookup=fake_lookup(rows_for("짧은회사", "222222", first_ym=202610, months=10)))
     assert got == nps_fill.API_LIMITED and app_db.get_company_row(short["id"])["nps_data"][nps_fill.MONTHS_STATUS] == nps_fill.API_LIMITED
     calls = []
-    run_registered(short["id"], False, lambda names, bno: calls.append(names))
+    run_registered(short["id"], lambda names, bno: calls.append(names))
     assert calls == []
     print("5. API 12개월 미만이면 'API 제공분만' 표시를 남기고 재분석 때 다시 조회하지 않는다")
 
@@ -126,7 +126,7 @@ def main():
     assert nps_fill.MONTHS_STATUS not in csv_only["nps_data"]
     assert nps_fill.fill_months(csv_only, lookup=always_fail, wait=lambda s: None) == nps_fill.FAILED
     assert app_db.get_company_row(csv_only["id"])["nps_data"][nps_fill.MONTHS_STATUS] == nps_fill.FAILED and len(nps.monthly(app_db.get_company_row(csv_only["id"])["nps_data"])) == 1
-    assert run_registered(csv_only["id"], False, fake_lookup(rows_for("당월만회사", "777777", first_ym=202611, months=14))) == 1
+    assert run_registered(csv_only["id"], fake_lookup(rows_for("당월만회사", "777777", first_ym=202611, months=14))) == 1
     assert nps_fill.MONTHS_STATUS not in app_db.get_company_row(csv_only["id"])["nps_data"]
     marked = app_db.get_company_row(row["id"])
     marked["nps_data"][nps_fill.MONTHS_STATUS] = nps_fill.FAILED
@@ -138,15 +138,15 @@ def main():
     # 7. 등록 흐름: 새 회사는 CSV 당월을 바로 넣고 백그라운드 채우기를 띄운다 → 끝나면 12개월
     reg = new_row("5555555555", "등록회사")
     write_csv(data_dir / "nps_202611.csv", "2026-11", [(NAME, "441860", 190, 5, 1), ("등록회사", "555555", 77, 1, 0)])
-    started = run_registered(reg["id"], True, fake_lookup(rows_for("등록회사", "555555", first_ym=202611, months=14)))
+    started = run_registered(reg["id"], fake_lookup(rows_for("등록회사", "555555", first_ym=202611, months=14)))
     data = app_db.get_company_row(reg["id"])["nps_data"]
     assert started == 1 and len(nps.monthly(data)) == 12 and nps_fill.MONTHS_STATUS not in data
     print("7. 새 회사 등록: CSV 당월 + 백그라운드 12개월 채우기가 끝나면 12개월·표시 없음")
 
     # 8. 기존 회사: 표시가 없으면 아무것도 안 하고, '12개월 못 받음' 표시가 있으면 다시 채운다
     calls = []
-    assert run_registered(reg["id"], False, lambda names, bno: calls.append(names)) == 0 and calls == []
-    assert run_registered(row["id"], False, fake_lookup(rows_for(NAME, "441860", first_ym=202611, months=14))) == 1
+    assert run_registered(reg["id"], lambda names, bno: calls.append(names)) == 0 and calls == []
+    assert run_registered(row["id"], fake_lookup(rows_for(NAME, "441860", first_ym=202611, months=14))) == 1
     assert nps_fill.MONTHS_STATUS not in app_db.get_company_row(row["id"])["nps_data"]
     print("8. 기존 회사: 표시 없으면 건드리지 않고, '12개월 못 받음'이면 재분석 때 다시 채운다")
 
@@ -156,12 +156,35 @@ def main():
     def explode(names, bno):
         raise RuntimeError("예상 밖 오류")
 
-    run_registered(boom["id"], True, explode)
+    run_registered(boom["id"], explode)
     assert boom["id"] not in nps_fill._in_flight
     nps_fill._in_flight.add(boom["id"])
-    assert run_registered(boom["id"], True, fake_lookup([])) == 0
+    assert run_registered(boom["id"], fake_lookup([])) == 0
     nps_fill._in_flight.discard(boom["id"])
     print("9. 채우기 중 예외가 나도 등록은 계속되고, 같은 회사는 동시에 두 번 돌지 않는다")
+
+    # 10. 표시가 없어도 12개월이 안 되면 다시 받고(받는 중 서버가 내려간 회사), 갖고 있던 달은 사라지지 않는다
+    gap = new_row("8888888888", "공백회사")
+    csv_path = data_dir / "nps_202611.csv"
+    for ym, members in (("2026-09", 31), ("2026-10", 32), ("2026-11", 33)):
+        write_csv(csv_path, ym, [("공백회사", "888888", members, 0, 0)])
+        if gap["nps_data"] is None:
+            assert nps_fill.fill_current_month(gap)
+        else:
+            month, index = nps_csv.load_index(csv_path, {"888888"})
+            nps_csv.append_month(gap["nps_data"], month, index)
+            app_db.set_nps_data(gap["id"], gap["nps_data"], None)
+        gap = app_db.get_company_row(gap["id"])
+    api = fake_lookup(rows_for("공백회사", "888888", first_ym=202609, months=3), members=lambda r: 100)
+    assert run_registered(gap["id"], api) == 1
+    data = app_db.get_company_row(gap["id"])["nps_data"]
+    got = {m["ym"]: m["members"] for m in nps.monthly(data)}
+    assert got == {"202607": 100, "202608": 100, "202609": 100, "202610": 32, "202611": 33}, got
+    assert [str(r["dataCrtYm"]) for r in data["workplace_rows"]] == sorted(got, reverse=True)
+    assert data[nps_fill.MONTHS_STATUS] == nps_fill.API_LIMITED
+    calls = []
+    assert run_registered(gap["id"], lambda names, bno: calls.append(names)) == 0 and calls == []
+    print("10. 표시 없이 12개월 미만이면 다시 받고, 저장돼 있던 달(API에 없는 달)은 남으며, 그래도 모자라면 이후 안 받는다")
 
 
 with tempfile.TemporaryDirectory() as tmp:

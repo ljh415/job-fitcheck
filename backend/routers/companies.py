@@ -35,7 +35,6 @@ from services.app_db import (
     delete_qa_history_for_slug,
     delete_raw_versions_for_slug,
     get_company_aliases,
-    get_company_row,
     get_fit_history_entry,
     get_profile_version,
     is_healthy,
@@ -708,11 +707,9 @@ async def _process_company(
     # 회사 정보 → 원문 버전 → 평가 이력 순서: 원문 버전 행이 회사 정보 행의 id를 가리키고,
     # 평가 이력이 원문 버전 행을 가리켜야 해서 앞쪽이 먼저 저장돼야 한다.
     company_info_id = None
-    is_new_company = False
     if company_info and company_info.get("business_no"):
         # 기업 페이지 원본 보관 — 실패해도 등록은 계속한다(핵심 기능이 아니다).
         try:
-            is_new_company = get_company_row(business_no=company_info["business_no"]) is None
             company_info_id = upsert_company_info(**company_info, aliases=ai_names)
         except Exception as e:
             logger.warning("회사 정보 저장 실패 (slug=%s): %s", slug, e)
@@ -732,13 +729,12 @@ async def _process_company(
     # 번호 없는 etc 공고는 회사 행을 이름으로 잇거나 CSV에서 찾은 사업장으로 만든다. 못 이으면 월간 갱신 때 다시 시도한다.
     if company_info_id is None and raw_version_id is not None and etc_found is not None:
         try:
-            status, company_info_id = await asyncio.to_thread(
+            _, company_info_id = await asyncio.to_thread(
                 company_link.link_posting, raw_version_id, slug, fm, lambda names: etc_found)
-            is_new_company = status == "created"
         except Exception as e:
             logger.warning("etc 공고 회사 연결 실패 (slug=%s): %s", slug, e)
     if company_info_id is not None:
-        await nps_fill.on_registered(company_info_id, is_new_company)
+        await nps_fill.on_registered(company_info_id)
         # 국민연금 값을 공고 파일에 치환한다(재분석은 LLM이 본문을 새로 써서 사이트 값이 돌아오므로 맨 뒤에서 한다).
         # 응답·알림이 치환된 값을 쓰도록 파일을 다시 읽는다.
         record = await _refresh_pension(slug, record)
