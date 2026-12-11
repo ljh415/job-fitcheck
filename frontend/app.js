@@ -676,7 +676,10 @@ async function initDetail(slug) {
           `<option value="${s}" ${fm.status === s ? 'selected' : ''}>${s}</option>`
         ).join('')}
       </select>`;
-    if (employeeChip && hasPension) initPensionPanel(fm.pension);
+    if (employeeChip && hasPension) {
+      initPensionPanel(fm.pension);
+      refreshPensionWhenFilled(slug, fm.pension);
+    }
   }
 
   // 기업 현황 행(투자 단계·매출 등)
@@ -1098,6 +1101,33 @@ function initPensionPanel(pension) {
     tip.style.display = '';
   });
   panel.addEventListener('mouseleave', hide);
+}
+
+// 12개월 값은 등록 응답 뒤에 서버가 마저 받는다. 덜 찬 칩은 5초마다(최대 2분) 다시 읽어, 다 차면 갈아 끼운다.
+// 화면을 벗어나거나 다시 그리면 wrap이 문서에서 빠지므로 거기서 멈춘다.
+async function refreshPensionWhenFilled(slug, pension) {
+  const filled = p => p.months.length >= 12 || !!p.months_status;
+  const wrap = document.getElementById('pension-wrap');
+  if (!wrap || filled(pension)) return;
+  for (let i = 0; i < 24; i++) {
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    if (!wrap.isConnected) return;
+    let fm;
+    try {
+      fm = (await api(`/companies/${encodeURIComponent(slug)}`)).frontmatter;
+    } catch {
+      continue;
+    }
+    if (!wrap.isConnected) return;
+    if (!fm.pension?.months?.length || !filled(fm.pension)) continue;
+    // 편집 저장이 옛 1개월 값을 되돌려 쓰지 않게 들고 있는 레코드도 맞춘다
+    Object.assign(_currentRecord.frontmatter, { employee_count: fm.employee_count, pension: fm.pension });
+    const wasOpen = !document.getElementById('pension-panel').classList.contains('hidden');
+    wrap.outerHTML = pensionChipHtml(fm);
+    initPensionPanel(fm.pension);
+    if (wasOpen) togglePensionPanel();
+    return;
+  }
 }
 
 function togglePensionPanel() {
