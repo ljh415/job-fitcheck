@@ -96,12 +96,6 @@ def main(data: pathlib.Path, target: pathlib.Path):
     assert row("c1")["business_no"] == SITE_NO and row("c1")["nps_data"]
     print("4. 남은 곳은 --site를 줬을 때만 공고 페이지에서 번호를 받는다")
 
-    build.NOT_ALIAS = {SAVED: {"딴법인"}}
-    app_db.link_raw_version(app_db.record_raw_version("a1", "원문 a1"), link("a1"), ["딴법인", "저장서비스"])
-    build.drop_aliases(link("a1"))
-    names = row("a1")["display_name"].split(app_db.ALIAS_SEP)
-    assert "저장서비스" in names and "딴법인" not in names, names
-
     with sqlite3.connect(target / "app.db") as conn:      # 사본 이후 대상에서 원문이 바뀐 공고
         conn.execute("INSERT INTO posting_raw_versions (slug, collected_at, content_hash, raw_text) "
                      "VALUES ('b1', 'x', 'changed', 'x')")

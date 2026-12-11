@@ -69,6 +69,9 @@ def main():
     assert app_db.get_company_aliases("0000000000") == []
     print("3. 같은 사이트 재수집: 그 사이트 키만 덮어쓰고 다른 키·별칭은 유지·누적, 없는 번호의 별칭은 빈 목록")
 
+    assert app_db.merge_company_aliases("롯데그룹|LOTTE", ["에스케이그룹", "SK"], "롯데이노베이트") == "LOTTE|SK"
+    assert app_db.merge_company_aliases("토스", ["토스뱅크", "(주)토스 뱅크", "토스뱅크 주식회사"], "비바리퍼블리카") == "토스"
+
     # 4. 매출은 금액·기준일이 한 쌍으로 바뀐다(금액이 있을 때만)
     app_db.upsert_company_info(bn, **wanted, revenue_won=70000000000, revenue_as_of="2025-12-31")
     row = _row(bn)

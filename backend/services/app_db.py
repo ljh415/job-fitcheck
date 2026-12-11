@@ -394,6 +394,8 @@ def delete_fit_history_for_slug(company_slug: str) -> int:
 
 
 ALIAS_SEP = "|"
+# 다른 법인인 계열사의 이름(nps.normalize_name 결과로 적는다). 별칭에 남으면 그 계열사의 공고가 모회사에 연결된다.
+AFFILIATE_NAMES = {"토스뱅크"}
 
 
 def _clean_alias(name: str | None) -> str:
@@ -407,12 +409,14 @@ def merge_company_aliases(
 ) -> str | None:
     """회사 별칭 목록(ALIAS_SEP로 이은 글자)에 새 이름을 덧붙여 돌려준다. 대표 이름
     (company_name)과 같은 이름·이미 있는 이름·빈 이름은 붙이지 않고, 목록에 있던 대표 이름과
-    같은 항목은 뺀다. 목록이 비면 None."""
+    같은 항목은 뺀다. "…그룹"(계열사들이 같이 쓰는 이름)과 AFFILIATE_NAMES는 붙이면 다른 법인의
+    공고가 이 회사에 이어지므로 별칭에 넣지 않는다. 목록이 비면 None."""
     main = _clean_alias(company_name)
     names: list[str] = []
     for raw in (existing or "").split(ALIAS_SEP) + list(new_names or []):
         name = _clean_alias(raw)
-        if name and name != main and name not in names:
+        if (name and name != main and name not in names and not name.endswith("그룹")
+                and nps.normalize_name(name) not in AFFILIATE_NAMES):
             names.append(name)
     return ALIAS_SEP.join(names) or None
 

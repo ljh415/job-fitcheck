@@ -47,8 +47,6 @@ AGY_PROMPT = """반드시 search_web 도구만 사용하세요(run_command·파�
 근무지 주소: {addr}
 직무명: {job}"""
 _load_index = nps_csv.load_index
-# 그 번호 회사의 다른 이름으로 남기면 안 되는 별도 법인의 이름. 남으면 그 법인의 공고가 이 회사에 붙는다.
-NOT_ALIAS = {"1208801280": {"토스뱅크"}}
 
 
 class AgyFailed(Exception):
@@ -294,24 +292,11 @@ def create_row(company: dict, number: str, legal_name: str | None, info: dict | 
     return row_id
 
 
-def drop_aliases(company_id: int) -> None:
-    row = app_db.get_company_row(company_id)
-    wrong = {nps.normalize_name(n) for n in NOT_ALIAS.get(row["business_no"], ())}
-    names = (row["display_name"] or "").split(app_db.ALIAS_SEP)
-    kept = [n for n in names if nps.normalize_name(n) not in wrong]
-    if kept != names:
-        with app_db.get_connection() as conn:
-            conn.execute("UPDATE company_info SET display_name = ? WHERE id = ?",
-                         (app_db.ALIAS_SEP.join(kept) or None, company_id))
-            conn.commit()
-
-
 def link(company: dict, company_id: int, how: str, done: list[dict]) -> None:
     for posting in company["postings"]:
         version = app_db.record_raw_version(posting["slug"], storage.read_raw_text(posting["slug"]) or "")
         app_db.link_raw_version(version, company_id, fill.names_of([posting]))
         fill.finish_link(posting, company_id, how, None)
-    drop_aliases(company_id)
     done.append({"company": company, "id": company_id, "how": how})
 
 
