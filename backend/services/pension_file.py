@@ -1,9 +1,10 @@
 """공고 파일(.md)에 국민연금 값을 치환해 넣는다.
 
 공고가 연결된 company_info 행(최신 원문 버전 기준)의 국민연금 값으로 파일의 세 곳만 바꾼다:
-머리말 `employee_count`(국민연금 문구), 머리말 `pension`(월별 값·기준월·마커), 본문의 `| 임직원 수 | … |` 표 줄.
+머리말 `employee_count`(국민연금 문구), 머리말 `pension`(월별 값·기준월·마커), 적합도 리포트 앞 본문의 임직원 수
+(`| 임직원 수 | … |` 표 줄, `- **임직원 수**: …` 목록 줄의 숫자. 라벨의 굵은 글씨는 있어도 된다).
 나머지 머리말·본문(분석 문장·평가 포함)은 건드리지 않고, `updated_at`도 바꾸지 않는다(자동 치환이라 목록 정렬이
-뒤섞이면 안 된다). 바뀐 게 없으면 파일을 다시 쓰지 않는다.
+뒤섞이면 안 된다). 적합도 리포트는 평가 때 본 숫자와 판정이 한 묶음이라 바꾸지 않는다. 바뀐 게 없으면 파일을 다시 쓰지 않는다.
 """
 import logging
 import re
@@ -13,7 +14,12 @@ from services import app_db, nps
 
 logger = logging.getLogger(__name__)
 
-_EMPLOYEE_ROW = re.compile(r"^(\|\s*임직원 수\s*\|)[^\n]*$", re.MULTILINE)
+_EMPLOYEE_ROW = re.compile(r"^(\|\s*(?:\*\*)?임직원 수(?:\*\*)?\s*\|)[^|\n]*\|", re.MULTILINE)
+# 목록 줄은 숫자(범위 포함)만 바꾸고 뒤에 붙은 설명은 둔다. 국민연금 기준 괄호는 새 문구에 있으므로 같이 바꾼다.
+# 적합도 리포트 안에도 "## " 소제목이 있어, 리포트는 이 제목부터 본문 끝까지로 본다.
+_FIT_REPORT = re.compile(r"^## [^\n]*적합도 리포트", re.MULTILINE)
+_EMPLOYEE_ITEM = re.compile(r"^([-*]\s*\*\*임직원 수\*\*\s*:\s*)\d[\d,]*명?(?:\s*[~\-]\s*\d[\d,]*)?\s*명(?:\s*\(국민연금[^)]*\))?",
+                            re.MULTILINE)
 
 
 def _pension_field(nps_data: dict) -> dict | None:
@@ -53,7 +59,10 @@ def apply(slug: str) -> str:
     fm = record.frontmatter.model_copy(update={"employee_count": text or record.frontmatter.employee_count, "pension": pension})
     body = record.body
     if text:
-        body = _EMPLOYEE_ROW.sub(lambda m: f"{m.group(1)} {text} |", body)
+        report = _FIT_REPORT.search(body)
+        cut = report.start() if report else len(body)
+        info = _EMPLOYEE_ROW.sub(lambda m: f"{m.group(1)} {text} |", body[:cut])
+        body = _EMPLOYEE_ITEM.sub(lambda m: m.group(1) + text, info) + body[cut:]
     if fm == record.frontmatter and body == record.body:
         return "unchanged"
     storage.write_company(slug, fm, body, touch_updated_at=False)

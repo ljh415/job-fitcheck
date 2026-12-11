@@ -104,6 +104,25 @@ def main():
     assert r5.body.strip() == "# 본문\n임직원 이야기" and r5.frontmatter.employee_count.startswith("30명")
     print("5. 본문에 임직원 표 줄이 없으면 본문은 그대로, 머리말만 바뀐다")
 
+    # 5-1. 라벨이 굵은 표 줄·목록 줄도 숫자를 바꾸고, 목록 줄 뒤의 설명은 둔다
+    old = "| **임직원 수** | 1,001-10,000명 |\n- **임직원 수**: 1,001명 ~ 10,000명 (중견 기업)\n- **임직원 수** : 40명\n- **임직원 수**: 162명 (국민연금 기준)\n| 임직원 수 | **9명** | ❌ 10명 이하 |\n"
+    new = "68명 (국민연금 기준 2026-10)"
+    ci51 = post("라__b", "라라라", "5151515151", body=old)
+    with_pension(ci51, "라라라", "515151")
+    assert pension_file.apply("라__b") == "updated" and pension_file.apply("라__b") == "unchanged"
+    got = storage.read_company("라__b").body.strip().splitlines()
+    assert got == [f"| **임직원 수** | {new} |", f"- **임직원 수**: {new} (중견 기업)", f"- **임직원 수** : {new}", f"- **임직원 수**: {new}", f"| 임직원 수 | {new} | ❌ 10명 이하 |"], got
+    print("5-1. 굵은 라벨의 표 줄·목록 줄도 숫자를 바꾼다")
+
+    # 5-2. 적합도 리포트(소제목 포함) 안의 임직원 수는 바꾸지 않는다
+    report = "## 4. 적합도 리포트 — 62 / 100\n\n## 3. 회사 안정성 평가\n| 임직원 수 | 9명 | ❌ 미달 |\n- **임직원 수**: 9명\n"
+    ci52 = post("라__c", "라리루", "5252525252", body="## 2. 회사 규모\n| 임직원 수 | 9명 |\n\n" + report)
+    with_pension(ci52, "라리루", "525252")
+    assert pension_file.apply("라__c") == "updated"
+    body = storage.read_company("라__c").body
+    assert f"| 임직원 수 | {new} |" in body and body.strip().endswith(report.strip()), body
+    print("5-2. 적합도 리포트 안의 숫자는 그대로")
+
     # 6. 지원 상태·점수 같은 사용자·평가 값은 그대로, 목록 캐시가 새 값을 반영한다
     meta = next(c for c in storage.list_companies() if c.slug == "가__a")
     assert meta.frontmatter.status == "지원" and meta.frontmatter.fit_score == 70 and meta.frontmatter.employee_count.startswith("68명")
