@@ -555,3 +555,43 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-w
   .markdown-body table.info-table th:first-child,
   .markdown-body table.info-table td:first-child { width: 84px; }
 }
+
+/* ── 국민연금 고용현황 창(임직원 칩에 붙음) ─────────────────────────────── */
+.pension-wrap { display: inline-block; }
+button.chip-pension { border: 0; font: inherit; font-size: 12px; cursor: pointer; }
+button.chip-pension:hover { filter: brightness(.94); }
+.pension-panel { left: 0; right: auto; width: 640px; max-width: calc(100vw - 32px); padding: 16px; gap: 10px; }
+.pension-sub { font-size: 11px; color: var(--text-muted); }
+.pension-kpis { display: flex; }
+.pension-kpi { flex: 1; padding: 0 12px; border-left: 1px solid var(--border); }
+.pension-kpi:first-child { padding-left: 0; border-left: 0; }
+.pension-kpi-label { font-size: 11px; color: var(--text-muted); }
+.pension-kpi-value { font-size: 20px; font-weight: 700; }
+.pension-kpi-extra { font-size: 11px; font-weight: 600; color: var(--primary); margin-left: 6px; }
+.pension-chart { position: relative; }
+.pension-svg text { font-size: 10px; fill: var(--text-muted); }
+.pension-grid { stroke: var(--border); }
+.pension-line { fill: none; stroke: #7b8cf0; stroke-width: 2.5; }
+.pension-dot { fill: var(--bg-surface); stroke: #7b8cf0; stroke-width: 2; }
+.pension-dot-on { fill: #7b8cf0; }
+.pension-bar-in { fill: #63d6a8; }
+.pension-bar-out { fill: #cfd6d2; }
+.pension-cursor { stroke: var(--text-muted); stroke-opacity: .5; }
+.pension-hit { fill: transparent; }
+.pension-tip { position: absolute; background: var(--bg-surface); border-radius: 6px; box-shadow: var(--shadow-md); font-size: 12px; overflow: hidden; min-width: 120px; pointer-events: none; }
+.pension-tip-head { background: #2a2a3c; color: #fff; padding: 4px 10px; }
+.pension-tip-body { padding: 6px 10px; line-height: 1.7; }
+.pension-legend { display: flex; gap: 14px; justify-content: center; font-size: 11px; color: var(--text-muted); }
+.pension-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 2px; }
+.pension-key-line { background: #7b8cf0; border-radius: 50% !important; }
+.pension-key-in { background: #63d6a8; }
+.pension-key-out { background: #cfd6d2; }
+.pension-note { font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 6px; }
+@media (max-width: 700px) {
+  #meta-chips { position: relative; }
+  .pension-wrap { position: static; }
+  .pension-panel { left: 0; right: 0; width: auto; max-width: none; top: calc(100% + 6px); padding: 12px; }
+  .pension-kpi { padding: 0 8px; }
+  .pension-kpi-value { font-size: 16px; }
+  .pension-kpi-extra { display: block; margin-left: 0; }
+}

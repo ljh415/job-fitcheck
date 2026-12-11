@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     google_api_key: str = ""
+    # 공공데이터포털 인증키 — 국민연금 가입 사업장 조회(services/nps.py)에만 쓴다. 비어 있으면 조회를 못 한다.
+    data_go_kr_api_key: str = ""
 
     # 기본 provider: "claude" | "openai" | "gemini"
     # Gemini 무료 티어로 바로 체험 가능하도록 기본값으로 설정 (품질은 Claude 권장)

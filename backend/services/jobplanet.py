@@ -90,7 +90,8 @@ _GEMINI_ANSWER_RE = re.compile(
     r"\s*,\s*제목\s*=\s*(.+?)\s*,\s*URL\s*=\s*(\S+)"
 )
 # 답에 인용된 제목이 회사 리뷰 페이지 형식인지 보는 정규식. 리뷰 수에 천 단위 쉼표가 있을 수 있다.
-_GEMINI_TITLE_RE = re.compile(r"기업리뷰\s*([\d,]+)건[,\s]+(\d+\.\d+)\s*리뷰평점")
+# 검색 결과 제목은 "기업리뷰 N건, N.N 리뷰평점"과 "기업리뷰 N건 · 평점 N.N" 두 형식이 온다.
+_GEMINI_TITLE_RE = re.compile(r"기업리뷰\s*([\d,]+)건(?:[,\s]+(\d+\.\d+)\s*리뷰평점|\s*·\s*평점\s*(\d+\.\d+))")
 # 근거 URL 판단: 구글 중계 주소는 리다이렉트 위치만 읽어 풀고(서버가 모델이 쓴 임의 주소를 열지 않도록
 # 이 접두만 허용), 풀린 주소가 회사 리뷰 페이지일 때만 쓴다.
 _GROUNDING_REDIRECT_PREFIX = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
@@ -223,7 +224,7 @@ def _read_gemini_answer(
     네트워크와 분리해뒀다 — self-check에서 답 문장으로 직접 검증할 수 있도록. 근거 URL 검사는
     네트워크가 필요해 _search_gemini()가 따로 한다.
 
-    근거 제목이 회사 리뷰 페이지 형식("기업리뷰 N건, N.N 리뷰평점")이고 그 숫자가 답의 평점·리뷰 수와
+    근거 제목이 회사 리뷰 페이지 형식(_GEMINI_TITLE_RE)이고 그 숫자가 답의 평점·리뷰 수와
     같아야 한다 — 채용공고 페이지 제목의 숫자나 옮겨 적다 틀린 숫자를 걸러낸다.
 
     답의 회사명이 조회한 회사명, 또는 같은 회사로 이미 아는 다른 이름(known_names — AI가 뽑은
@@ -245,7 +246,7 @@ def _read_gemini_answer(
     if count == 0 or not 0 < score <= 5:
         return None, f"쓸 수 없는 값 (평점 {score}, 리뷰 {count}건)"
     tm = _GEMINI_TITLE_RE.search(title)
-    if not tm or int(tm.group(1).replace(",", "")) != count or float(tm.group(2)) != score:
+    if not tm or int(tm.group(1).replace(",", "")) != count or float(tm.group(2) or tm.group(3)) != score:
         return None, f"근거 제목이 회사 리뷰 형식이 아니거나 숫자가 답과 다름: {title[:70]!r}"
     if via_known is not None:
         logger.info("잡플래닛 답의 회사명(%s)이 조회한 이름(%s)이 아니라 같은 회사의 다른 이름(%s)과 같아 채택", found, company_name, via_known)
@@ -485,6 +486,13 @@ if __name__ == "__main__":
         assert bool(_REVIEW_PAGE_RE.match(_u)) is _want, _u
     # 구글 중계 주소가 아닌 주소는 열지 않고 그대로 돌려준다
     assert asyncio.run(_resolve_grounding_url("https://www.jobplanet.co.kr/companies/1/reviews")) == "https://www.jobplanet.co.kr/companies/1/reviews"
+    # "· 평점 N.N" 형식 제목: 숫자가 같으면 채택, 평점·리뷰 수가 다르거나 리뷰 수가 없는 기업정보 제목은 거절
+    _DOT = f"회사명=네이버웹툰, 평점=4.3, 리뷰수=203, 제목=네이버웹툰 기업리뷰 203건 · 평점 4.3 - 잡플래닛, URL={_REDIRECT}"
+    _dot_ok = _read_gemini_answer(_DOT, "네이버웹툰")[0]
+    assert _dot_ok and (_dot_ok.score, _dot_ok.review_count) == (4.3, 203), _dot_ok
+    for _text in (_DOT.replace("평점=4.3", "평점=4.0"), _DOT.replace("리뷰수=203", "리뷰수=200"),
+                  _DOT.replace("기업리뷰 203건 ·", "기업정보 -")):
+        assert _read_gemini_answer(_text, "네이버웹툰")[0] is None, _text
     print("근거 제목·URL fixture 통과")
 
     # 아는 다른 이름(display_name 등)과의 일치 — 구글이 조회한 이름이 아니라 잡플래닛 등록명을 돌려주는 경우
