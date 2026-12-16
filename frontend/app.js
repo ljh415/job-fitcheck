@@ -1136,6 +1136,10 @@ function togglePensionPanel() {
   const isHidden = panel.classList.toggle('hidden');
   document.querySelector('[data-action="toggle-pension"]')?.setAttribute('aria-expanded', String(!isHidden));
   if (!isHidden) {
+    // 창은 칩 왼쪽에 맞춰 열리므로, 화면 오른쪽을 넘으면 넘친 만큼 왼쪽으로 당긴다
+    panel.style.left = '';
+    const over = panel.getBoundingClientRect().right - (document.documentElement.clientWidth - 16);
+    if (over > 0) panel.style.left = `${-over}px`;
     const close = (ev) => {
       if (!document.getElementById('pension-wrap')?.contains(ev.target)) {
         panel.classList.add('hidden');
