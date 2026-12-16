@@ -668,7 +668,7 @@ async function initDetail(slug) {
     const hasPension = !!(fm.pension && fm.pension.months && fm.pension.months.length);
     const employeeChip = !fm.employee_count ? ''
       : hasPension ? pensionChipHtml(fm)
-      : `<span class="chip">${escHtml(fm.employee_count)}</span>`;
+      : `<span class="chip">${escHtml(commaCount(fm.employee_count))}</span>`;
     const statusSel = escHtml(fm.status);
     chips.innerHTML = items.map(i => `<span class="chip">${i}</span>`).join('') + employeeChip +
       `<select class="status-select status-${statusSel}" data-slug="${escHtml(currentSlug)}" data-action="status-change">
@@ -697,7 +697,7 @@ async function initDetail(slug) {
   // 마크다운 본문
   const bodyEl = document.getElementById('company-body');
   if (bodyEl && record.body) {
-    bodyEl.innerHTML = parseMarkdown(record.body);
+    bodyEl.innerHTML = parseMarkdown(commaCount(record.body));
     applyHljs(bodyEl);
     // 섹션 1·2 테이블 첫 번째 열 너비 고정
     for (const h2 of bodyEl.querySelectorAll('h2')) {
@@ -1007,7 +1007,12 @@ function pensionYm(ym) {
   return `${d.slice(0, 4)}-${d.slice(4, 6)}`;
 }
 
-function pensionNum(v) { return v === undefined || v === null ? '-' : String(Number(v)); }
+function pensionNum(v) { return v === undefined || v === null ? '-' : Number(v).toLocaleString('ko-KR'); }
+
+// 인원 문구의 "2721명"을 "2,721명"으로. 이미 쉼표가 있는 값("1,000명")도 통째로 잡아야 깨지지 않는다
+function commaCount(text) {
+  return String(text).replace(/\d[\d,]*(?=명)/g, n => pensionNum(n.replace(/,/g, '')));
+}
 
 // 저장된 달(최신 먼저)을 오래된 순으로 바꾸고 빠진 달도 자리를 둔다. 자리가 없으면 그래프에서 두 달 간격이
 // 한 달처럼 보이고, 증감률이 전월이 아닌 달과 비교된다.
@@ -1034,8 +1039,8 @@ function pensionChartSvg(ms) {
   for (let k = 0; k <= 4; k++) {
     const y = yl(lMax * k / 4);
     g += `<line class="pension-grid" x1="${PENSION_L}" x2="${PENSION_W - PENSION_R}" y1="${y}" y2="${y}"/>` +
-      `<text x="${PENSION_L - 6}" y="${y + 4}" text-anchor="end">${lMax * k / 4}</text>` +
-      `<text x="${PENSION_W - PENSION_R + 6}" y="${y + 4}">${rMax * k / 4}</text>`;
+      `<text x="${PENSION_L - 6}" y="${y + 4}" text-anchor="end">${pensionNum(lMax * k / 4)}</text>` +
+      `<text x="${PENSION_W - PENSION_R + 6}" y="${y + 4}">${pensionNum(rMax * k / 4)}</text>`;
   }
   const bw = Math.min(10, step * 0.32);
   ms.forEach((m, i) => {
@@ -1064,7 +1069,7 @@ function pensionChipHtml(fm) {
   const noteFn = PENSION_NOTES[p.months_status];
   const note = noteFn ? noteFn(p.months.length) : '';
   return `<span class="export-dropdown-wrap pension-wrap" id="pension-wrap">
-    <button type="button" class="chip chip-pension" data-action="toggle-pension" aria-expanded="false">${escHtml(fm.employee_count)} ▾</button>
+    <button type="button" class="chip chip-pension" data-action="toggle-pension" aria-expanded="false">${escHtml(commaCount(fm.employee_count))} ▾</button>
     <div class="export-dropdown-panel pension-panel hidden" id="pension-panel">
       <div><b>고용현황</b> <span class="pension-sub">국민연금 · 기준 ${pensionYm(last.ym)}</span></div>
       ${p.workplace ? `<div class="pension-sub">사업장: ${escHtml(p.workplace)}${p.workplace_count > 1 ? ` 외 ${p.workplace_count - 1}곳 합산` : ''}</div>` : ''}
@@ -1595,7 +1600,7 @@ async function initCompare(slugs) {
     ['결론', r => escHtml(r.frontmatter.fit_label || '-')],
     ['경력 요구', r => escHtml(r.frontmatter.experience_required || '-')],
     ['안정성', r => escHtml(r.frontmatter.stability || '-')],
-    ['임직원', r => escHtml(r.frontmatter.employee_count || '-')],
+    ['임직원', r => escHtml(commaCount(r.frontmatter.employee_count || '-'))],
     ['위치', r => escHtml(r.frontmatter.location || '-')],
     ['기술스택', r => {
       const items = r.frontmatter.tech_stack || [];
