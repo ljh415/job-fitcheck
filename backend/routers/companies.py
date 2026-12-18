@@ -1037,12 +1037,12 @@ async def refit_company(slug: str):
     # 이 필드들은 평가의 중간 판정 결과라, 안 빼면 직전 평가의 결론이 "회사 데이터"인 것처럼
     # 다음 평가에 섞여 들어간다. salary_check/stability_check/location_check도 같은 부류(평가
     # 결과)라 같이 뺀다.
-    # pension(국민연금 월별 값)은 화면 표시용이라 뺀다 — 평가에는 employee_count만 준다.
+    # pension(국민연금 월별 값)과 company_address는 화면 표시용이라 뺀다 — 평가에는 employee_count만 준다.
     _REFIT_EXCLUDE = {
         "strengths", "gaps", "fit_score", "fit_label",
         "item_judgments", "decision_factors", "evaluation_incomplete",
         "salary_check", "stability_check", "location_check",
-        "pension",
+        "pension", "company_address",
     }
     company_data = {
         k: v for k, v in record.frontmatter.model_dump().items()

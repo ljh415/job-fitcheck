@@ -15,7 +15,7 @@ from datetime import datetime
 import frontmatter
 
 from config import settings
-from services import nps
+from services import company_address, nps
 
 logger = logging.getLogger(__name__)
 
@@ -150,11 +150,15 @@ def init_db() -> None:
                     funding_total    TEXT,
                     source_data      TEXT,
                     nps_data         TEXT,
-                    updated_at       TEXT NOT NULL
+                    updated_at       TEXT NOT NULL,
+                    company_address  TEXT
                 )
             """)
-            if "business_no" not in {r["name"] for r in conn.execute("PRAGMA table_info(company_info)")}:
+            company_cols = {r["name"] for r in conn.execute("PRAGMA table_info(company_info)")}
+            if "business_no" not in company_cols:
                 logger.error("company_info가 사업자번호 구조가 아닌 옛 구조다 — 이전 스크립트를 실행해야 회사 정보가 저장된다")
+            elif "company_address" not in company_cols:
+                conn.execute("ALTER TABLE company_info ADD COLUMN company_address TEXT")
             # 공고 원문 버전 — 평가 이력이 "어느 원문으로 평가했나"를 가리키는 곳. 공고(slug)별로
             # 원문의 해시가 최신 버전과 다를 때만 줄을 추가한다(누적). company_info_id는 어느 회사
             # 줄인지만 가리키며(그 줄은 덮어써짐), 회사 정보를 안 받은 공고는 NULL.
@@ -494,6 +498,7 @@ def upsert_company_info(
             "funding_total": newer("funding_total", funding_total),
             "source_data": json.dumps(source_data, ensure_ascii=False),
             "updated_at": now,
+            "company_address": company_address.pick(source_data, json.loads(old["nps_data"]) if old.get("nps_data") else None),
         }
         if row:
             conn.execute(
@@ -519,9 +524,10 @@ def set_nps_data(company_info_id: int, nps_data: dict, employee_count: str | Non
         if row is None:
             raise ValueError(f"company_info {company_info_id} 없음")
         conn.execute(
-            "UPDATE company_info SET nps_data = ?, employee_count = ?, display_name = ?, updated_at = ? WHERE id = ?",
+            "UPDATE company_info SET nps_data = ?, employee_count = ?, display_name = ?, company_address = ?, updated_at = ? WHERE id = ?",
             (json.dumps(nps_data, ensure_ascii=False), employee_count or row["employee_count"],
              merge_company_aliases(row["display_name"], [workplace_name], row["company_name"]),
+             company_address.pick(json.loads(row["source_data"]) if row["source_data"] else None, nps_data),
              datetime.now().isoformat(timespec="seconds"), company_info_id),
         )
         conn.commit()
@@ -551,9 +557,9 @@ def link_raw_version(raw_version_id: int, company_info_id: int, aliases: list[st
 
 
 def list_company_rows() -> list[dict]:
-    """모든 company_info 행의 {id, business_no, company_name, display_name, nps_data(dict 또는 None)}를 id 순으로."""
+    """모든 company_info 행의 {id, business_no, company_name, display_name, company_address, nps_data(dict 또는 None)}를 id 순으로."""
     with get_connection() as conn:
-        rows = conn.execute("SELECT id, business_no, company_name, display_name, nps_data FROM company_info ORDER BY id").fetchall()
+        rows = conn.execute("SELECT id, business_no, company_name, display_name, company_address, nps_data FROM company_info ORDER BY id").fetchall()
     return [{**dict(r), "nps_data": json.loads(r["nps_data"]) if r["nps_data"] else None} for r in rows]
 
 
@@ -561,7 +567,7 @@ def get_company_row(company_info_id: int | None = None, business_no: str | None 
     """company_info 행 하나를 id 또는 사업자번호로 찾아 list_company_rows()와 같은 모양으로. 없으면 None."""
     column, value = ("id", company_info_id) if company_info_id is not None else ("business_no", business_no)
     with get_connection() as conn:
-        r = conn.execute(f"SELECT id, business_no, company_name, display_name, nps_data FROM company_info WHERE {column} = ?", (value,)).fetchone()
+        r = conn.execute(f"SELECT id, business_no, company_name, display_name, company_address, nps_data FROM company_info WHERE {column} = ?", (value,)).fetchone()
     return {**dict(r), "nps_data": json.loads(r["nps_data"]) if r["nps_data"] else None} if r else None
 
 
