@@ -597,12 +597,16 @@ async def _process_company(
     scraper.apply_company_page_values(extracted, company_info)
 
     # 국민연금 임직원 수가 있으면 사이트·AI 값 대신 넣어 본문 생성과 적합도 평가가 그 값을 보게 한다.
-    etc_found = number_found = None
+    etc_found = number_found = legal_name = None
     try:
-        pension_text, etc_found, number_found = await asyncio.to_thread(
+        pension_text, etc_found, number_found, legal_name = await asyncio.to_thread(
             company_link.before_eval, extracted, company_info, source_url, existing_slug, ai_names)
         if pension_text:
             extracted["employee_count"] = pension_text
+        # 기존 회사에 이어진 etc 공고는 그 회사의 정식명을 쓴다. AI 이름은 브랜드명(토스)일 수 있어, 그대로 두면
+        # 같은 회사 공고가 company_name으로 갈라지고 잡플래닛도 같은 이름의 다른 회사(주)토스를 잡는다. AI 이름은 별칭으로 남는다.
+        if legal_name:
+            extracted["company_name"] = legal_name
     except Exception as e:
         logger.warning("국민연금 값 조회 실패 — 사이트 값으로 진행 (%s)", e)
 
