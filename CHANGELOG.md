@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.12.5 — 토스 공고 정식명 연결, 회사 주소 컬럼·표시 추가 (2026-12-19)
+
+`fix/jobplanet-legal-name` 브랜치를 반영. 백엔드 코드가 바뀌어 재빌드가 필요하다(`company_info`에 `company_address` 컬럼은 시작 때 자동으로 추가된다). 기존 데이터는 일회성 백필로 채웠다(커밋 없음).
+
+- 문제: 토스 공고 두 건이 AI가 붙인 브랜드명 `토스`로 잡플래닛을 조회해 `(주)토스`(2.5점)가 잡히고, 연결된 `(주)비바리퍼블리카`(3.6점)가 잡히지 않았다.
+- `backend/services/company_link.py`, `backend/routers/companies.py`: 이름으로 연결된 etc 공고는 회사 행의 정식명으로 잡플래닛을 조회하고, 그 정식명을 `company_name`으로 저장한다.
+- `company_info.company_address` 컬럼(`backend/services/app_db.py`)과 고르는 규칙(`backend/services/company_address.py`): 국민연금 주소가 기본이고, 사이트 주소(리멤버·점핏·원티드)와 구(시)가 다르면 사이트 주소, 같으면 더 긴 쪽, 한쪽만 있으면 그쪽을 쓴다.
+- `backend/services/pension_file.py`, `backend/models.py`: 공고 파일 frontmatter에 `company_address`를 넣고, 본문 `2. 회사 규모 / 안정성` 표 맨 윗줄에 `회사 주소` 행을 넣는다(표가 없으면 목록 줄). 재평가 때 지워지지 않도록 `_REFIT_EXCLUDE`에 넣었다.
+- `frontend/app.js`: 목록 "위치" 칸이 비어 있을 때만 회사 주소를 흐린 글씨로 보여준다(첫 쉼표·여는 괄호까지 자르고 말줄임). 저장된 `location`은 바꾸지 않는다.
+- prod 백필(백업 `data/backup-before-v1.12.5-20261219-153009`): 195행 중 178행에 주소, 공고 파일 258개 갱신, `company_name` 147건 정리. 백업과 줄 단위로 비교해 `company_name`·주소 줄 외 변경 0건, dev 결과와 파일 284개 동일. RAG 재색인(새 임베딩 0).
+- 검증: `check_company_address` 등 자체 점검 통과, dev 재현(토스 두 건 정식명 연결 확인), prod 로그인·설정·목록 200. prod 화면에서 목록 위치 칸은 확인하지 않았다. 토스 두 건은 prod에서 아직 다시 등록하지 않았다.
+
 ## v1.12.4 — 인원 숫자에 천 단위 쉼표 표시 (2026-12-16)
 
 `fix/number-comma` 브랜치를 반영. 프론트엔드만 바뀌어 재빌드·재시작 없이 새로고침으로 반영된다.
