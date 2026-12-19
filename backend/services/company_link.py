@@ -50,14 +50,16 @@ def _find_by_workplace(prefix: str, workplace_names: set[str], rows: list[dict])
 
 
 def before_eval(extracted: dict, company_info: dict | None, source_url: str | None, existing_slug: str | None,
-                ai_names: list[str | None] | tuple = ()) -> tuple[str | None, dict | None, dict | None]:
+                ai_names: list[str | None] | tuple = ()) -> tuple[str | None, dict | None, dict | None, str | None]:
     """본문 생성·적합도 평가에 넣을 국민연금 임직원 문구를 찾는다(저장하지 않는다 — LLM 호출이 실패해도 회사 행이 남으면 안 된다).
 
     순서는 DB, 없으면 CSV 당월이다. 번호가 있으면 번호로, 없으면(etc) 이름으로 찾는다.
-    돌려주는 값은 (문구 또는 None, etc 연결용 조회 결과, 번호로 CSV를 읽은 결과). 뒤의 둘은 저장 단계에 넘겨
-    CSV를 두 번 읽지 않는다. etc 결과는 아직 연결 안 된 etc 공고일 때만 있고 link_posting에 넘긴다. 번호 결과는
-    CSV를 읽었을 때만 {"nps_data": 값 또는 None}이고 nps_fill.on_registered에 넘긴다."""
-    data, found, by_number = None, None, None
+    돌려주는 값은 (문구 또는 None, etc 연결용 조회 결과, 번호로 CSV를 읽은 결과, 연결된 기존 행의 정식 회사명).
+    둘째·셋째는 저장 단계에 넘겨 CSV를 두 번 읽지 않는다. etc 결과는 아직 연결 안 된 etc 공고일 때만 있고
+    link_posting에 넘긴다. 번호 결과는 CSV를 읽었을 때만 {"nps_data": 값 또는 None}이고 nps_fill.on_registered에
+    넘긴다. 정식 회사명은 공고에 법인명이 없어 AI가 브랜드명만 뽑은 etc 공고를 기존 행에 이었을 때만 있고,
+    잡플래닛 조회가 브랜드명 대신 쓴다(같은 브랜드명의 다른 회사 페이지를 잡지 않도록)."""
+    data, found, by_number, legal_name = None, None, None, None
     business_no = (company_info or {}).get("business_no")
     names = [extracted.get("company_name"), extracted.get("display_name")]
     prior = app_db.latest_raw_version(existing_slug) if existing_slug and not business_no else None
@@ -73,16 +75,18 @@ def before_eval(extracted: dict, company_info: dict | None, source_url: str | No
     elif prior and prior["company_info_id"] is not None:
         row = app_db.get_company_row(prior["company_info_id"])
         data = row and row["nps_data"]
+        legal_name = row and row["company_name"]
     elif not (source_url and scraper.has_platform_scraper(source_url)):
         found = {"status": "none", "nps_data": None}
         rows = app_db.list_company_rows()
         targets = _find_by_names(names, rows)
         if len(targets) == 1:
-            data = next(r["nps_data"] for r in rows if r["id"] == targets[0])
+            row = next(r for r in rows if r["id"] == targets[0])
+            data, legal_name = row["nps_data"], row["company_name"]
         elif not targets and path:
             found = nps_csv.lookup_by_names(path, names)
             data = found["nps_data"]
-    return (nps.employee_count_text(data) if data else None), found, by_number
+    return (nps.employee_count_text(data) if data else None), found, by_number, legal_name
 
 
 def link_posting(version_id: int, slug: str, fm, lookup) -> tuple[str, int | None]:

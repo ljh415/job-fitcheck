@@ -67,6 +67,7 @@ async def main():
     cid = link_of(record.slug)
     assert app_db.get_company_row(cid)["business_no"] == "123456****" and registered == [cid], registered
     assert record.frontmatter.pension and "| 임직원 수 | 42명" in record.body, record
+    assert seen["jp"] == "새회사", seen  # 이을 기존 행이 없으면 공고 이름으로 조회
     print("2. etc 새 회사: 평가·본문에 CSV 값, 행 생성·연결, 12개월 채우기 호출, 파일 치환")
 
     # 3. etc 같은 회사의 다음 공고: DB 값, 새 행 없음
@@ -74,16 +75,18 @@ async def main():
     record = await register("(주)새회사", url="https://career.example.com/2", job_title_override="다른직무")
     assert seen["eval"].startswith("42명") and link_of(record.slug) == cid and registered == [cid], (seen, registered)
     assert len(app_db.list_company_rows()) == before and record.frontmatter.pension
-    print("3. etc 기존 회사: DB 값을 쓰고 그 행에 연결")
+    assert seen["jp"] == "주식회사새회사", seen  # 이어진 행의 정식명으로 잡플래닛 조회
+    assert record.frontmatter.company_name == "주식회사새회사" and record.frontmatter.display_name == "(주)새회사", record.frontmatter
+    print("3. etc 기존 회사: DB 값을 쓰고 그 행에 연결, 잡플래닛 조회·저장 회사명은 정식명")
 
     # 4. etc 재분석: 전에 연결된 행의 값(이름이 달라져도)
     record = await register("영문이름", existing_slug=record.slug)
-    assert seen["eval"].startswith("42명") and link_of(record.slug) == cid, seen
+    assert seen["eval"].startswith("42명") and link_of(record.slug) == cid and seen["jp"] == "주식회사새회사", seen
     print("4. etc 재분석: 전에 연결된 행의 값을 쓰고 연결 유지")
 
     # 5. etc에서 여러 곳이면 넣지도 잇지도 않는다
     record = await register("가나다")
-    assert seen["eval"] == "AI 추정" and link_of(record.slug) is None and not registered, (seen, registered)
+    assert seen["eval"] == "AI 추정" and link_of(record.slug) is None and not registered and seen["jp"] == "가나다", (seen, registered)
     print("5. 같은 이름이 여러 곳이면 원래 값 그대로, 연결 안 함")
 
     # 6. 번호 있는 새 회사: CSV 값이 평가에 들어가고, LLM이 실패하면 회사 행이 남지 않는다
@@ -125,6 +128,7 @@ async def fake_registered(company_info_id, csv_result=None):
 
 
 async def fake_jobplanet(*a, **kw):
+    seen["jp"] = a[0]
     return type("J", (), {"score": None, "review_count": None, "source": "가짜"})()
 
 

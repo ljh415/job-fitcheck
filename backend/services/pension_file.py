@@ -1,6 +1,7 @@
-"""공고 파일(.md)에 국민연금 값을 치환해 넣는다.
+"""공고 파일(.md)에 국민연금 값과 회사 주소를 치환해 넣는다.
 
-공고가 연결된 company_info 행(최신 원문 버전 기준)의 국민연금 값으로 파일의 세 곳만 바꾼다:
+공고가 연결된 company_info 행(최신 원문 버전 기준)의 값으로 파일의 곳만 바꾼다. 회사 주소는 머리말 `company_address`와 본문 "2. 회사 규모" 절 맨 윗줄의
+`회사 주소` 행(services/company_address.py)이다. 국민연금 값은 세 곳이다:
 머리말 `employee_count`(국민연금 문구), 머리말 `pension`(월별 값·기준월·마커), 적합도 리포트 앞 본문의 임직원 수
 (`| 임직원 수 | … |` 표 줄, `- **임직원 수**: …` 목록 줄의 숫자. 라벨의 굵은 글씨는 있어도 된다).
 나머지 머리말·본문(분석 문장·평가 포함)은 건드리지 않고, `updated_at`도 바꾸지 않는다(자동 치환이라 목록 정렬이
@@ -10,7 +11,7 @@ import logging
 import re
 
 import storage
-from services import app_db, nps
+from services import app_db, company_address, nps
 
 logger = logging.getLogger(__name__)
 
@@ -42,27 +43,35 @@ def _pension_field(nps_data: dict) -> dict | None:
 
 
 def apply(slug: str) -> str:
-    """공고(slug) 파일에 국민연금 값을 치환한다. 돌려주는 값: "updated"(파일을 바꿈) | "unchanged"(이미 같아서 쓰지 않음) |
-    "no_pension"(연결된 회사 행이 없거나 국민연금 값이 없음) | "no_file"(공고 파일이 없음)."""
+    """공고(slug) 파일에 국민연금 값과 회사 주소를 치환한다. 돌려주는 값: "updated"(파일을 바꿈) | "unchanged"(이미 같아서 쓰지 않음) |
+    "no_pension"(연결된 회사 행이 없거나 국민연금 값·주소가 없음) | "no_file"(공고 파일이 없음)."""
     record = storage.read_company(slug)
     if record is None:
         return "no_file"
     link = app_db.latest_raw_version(slug)
     row = app_db.get_company_row(link["company_info_id"]) if link and link["company_info_id"] is not None else None
-    if row is None or not row["nps_data"]:
+    if row is None:
         return "no_pension"
-    text = nps.employee_count_text(row["nps_data"])
-    pension = _pension_field(row["nps_data"])
-    if text is None and pension is None:
+    nps_data, address = row["nps_data"], row["company_address"]
+    text = nps.employee_count_text(nps_data) if nps_data else None
+    pension = _pension_field(nps_data) if nps_data else None
+    if text is None and pension is None and not address:
         return "no_pension"
 
-    fm = record.frontmatter.model_copy(update={"employee_count": text or record.frontmatter.employee_count, "pension": pension})
-    body = record.body
+    update = {}
+    if text is not None or pension is not None:
+        update.update(employee_count=text or record.frontmatter.employee_count, pension=pension)
+    if address:
+        update["company_address"] = address
+    fm = record.frontmatter.model_copy(update=update)
+    report = _FIT_REPORT.search(record.body)
+    cut = report.start() if report else len(record.body)
+    info = record.body[:cut]
     if text:
-        report = _FIT_REPORT.search(body)
-        cut = report.start() if report else len(body)
-        info = _EMPLOYEE_ROW.sub(lambda m: f"{m.group(1)} {text} |", body[:cut])
-        body = _EMPLOYEE_ITEM.sub(lambda m: m.group(1) + text, info) + body[cut:]
+        info = _EMPLOYEE_ITEM.sub(lambda m: m.group(1) + text, _EMPLOYEE_ROW.sub(lambda m: f"{m.group(1)} {text} |", info))
+    if address:
+        info = company_address.apply_to_body(info, address)
+    body = info + record.body[cut:]
     if fm == record.frontmatter and body == record.body:
         return "unchanged"
     storage.write_company(slug, fm, body, touch_updated_at=False)

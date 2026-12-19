@@ -438,7 +438,7 @@ function renderMainTable(companies, terminatedCount = 0) {
       <td><span class="score-badge ${scoreClass}">${scoreText}</span></td>
       <td class="col-verdict">${escHtml(fm.fit_label || '-')}</td>
       <td>${escHtml(fm.stability || '-')}</td>
-      <td>${escHtml(fm.location || '-')}</td>
+      <td>${fm.location || !fm.company_address ? escHtml(fm.location || '-') : `<span style="color:var(--text-dimmed);display:inline-block;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="근무지 정보가 없어 회사 주소를 표시합니다: ${escHtml(fm.company_address)}">${escHtml(fm.company_address.split(/\s*[,(]/)[0])}</span>`}</td>
       <td>${statusSelectHtml(slug, fm.status)}</td>
       <td>${(fm.updated_at || '').slice(0, 10)}</td>
     </tr>`;
