@@ -19,30 +19,98 @@ def is_wanted_host(url: str) -> bool:
     return host in ("wanted.co.kr", "wntd.co") or host.endswith(".wanted.co.kr")
 
 
+def _flight_stream(html: str) -> str:
+    """App Router 페이지가 self.__next_f.push([1,"..."]) 조각으로 심어 둔 데이터를 이어 붙인 글자."""
+    dec = json.JSONDecoder()
+    parts = []
+    for m in re.finditer(r"self\.__next_f\.push\(\[1,", html):
+        try:
+            piece, _ = dec.raw_decode(html, m.end())
+        except ValueError:
+            continue
+        if isinstance(piece, str):
+            parts.append(piece)
+    return "".join(parts)
+
+
+def _flight_dehydrate_queries(html: str) -> list:
+    """기업 페이지의 dehydrateState.queries를 self.__next_f 조각에서 꺼낸다. 없으면 빈 목록."""
+    stream = _flight_stream(html)
+    marker = '"dehydrateState":'
+    start = stream.find(marker)
+    if start < 0:
+        return []
+    try:
+        state, _ = json.JSONDecoder().raw_decode(stream, start + len(marker))
+    except ValueError:
+        return []
+    return state.get("queries", []) if isinstance(state, dict) else []
+
+
+def _flight_initial_data(html: str) -> dict | None:
+    """공고 페이지의 initialData 객체를 self.__next_f 조각에서 꺼낸다.
+
+    긴 글(intro 등)은 값 자리에 "$53" 같은 참조만 있고 본문은 "53:T<16진 바이트 길이>,글자"
+    조각에 따로 있어서 참조를 글자로 바꿔 돌려준다. 길이는 글자 수가 아니라 UTF-8 바이트 수다.
+    """
+    dec = json.JSONDecoder()
+    stream = _flight_stream(html)
+    marker = '"initialData":'
+    start = stream.find(marker)
+    if start < 0:
+        return None
+    try:
+        job, _ = dec.raw_decode(stream, start + len(marker))
+    except ValueError:
+        return None
+    if not isinstance(job, dict):
+        return None
+
+    raw = stream.encode("utf-8")
+    texts = {}
+    for m in re.finditer(rb"(?:^|\n)([0-9a-f]+):T([0-9a-f]+),", raw):
+        size = int(m.group(2), 16)
+        texts[m.group(1).decode()] = raw[m.end():m.end() + size].decode("utf-8", "replace")
+
+    def resolve(value):
+        if isinstance(value, str) and value.startswith("$") and value[1:] in texts:
+            return texts[value[1:]]
+        if isinstance(value, dict):
+            return {k: resolve(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [resolve(v) for v in value]
+        return value
+
+    return resolve(job)
+
+
 def _parse_wanted(html: str) -> tuple[str | None, int | None, dict | None]:
     """원티드 페이지의 __NEXT_DATA__ JSON에서 공고 정보를 추출.
 
     Wanted는 pageProps 구조가 바뀐 이력이 있음:
       구버전: pageProps.job.*
       현버전: pageProps.initialData.* (2025년 이후 확인)
-    두 경로를 모두 시도한다.
+      __NEXT_DATA__ 없는 페이지: self.__next_f 조각 안의 initialData
+    세 경로를 차례로 시도한다.
 
     Returns:
         (공고 텍스트 | None, company_id | None, 공고 페이지의 회사 객체 | None).
         회사 객체에는 사업자번호(registration_number)가 들어 있다.
     """
     match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
-    if not match:
-        return None, None, None
     try:
-        data = json.loads(match.group(1))
-        page_props = data.get("props", {}).get("pageProps", {})
+        if match:
+            data = json.loads(match.group(1))
+            page_props = data.get("props", {}).get("pageProps", {})
 
-        # 현재 구조: pageProps.initialData
-        job = page_props.get("initialData") or {}
-        # 폴백: 구버전 구조 pageProps.job
-        if not job:
-            job = page_props.get("job") or {}
+            # 현재 구조: pageProps.initialData
+            job = page_props.get("initialData") or {}
+            # 폴백: 구버전 구조 pageProps.job
+            if not job:
+                job = page_props.get("job") or {}
+        else:
+            # __NEXT_DATA__가 없는 페이지(App Router)는 self.__next_f 조각 안에 같은 필드가 들어 있다
+            job = _flight_initial_data(html)
         if not job:
             return None, None, None
 
@@ -109,17 +177,19 @@ async def _fetch_wanted_company(client: httpx.AsyncClient, company_id: int) -> t
         )
         resp.raise_for_status()
         m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', resp.text, re.DOTALL)
-        if not m:
+        if m:
+            queries = (
+                json.loads(m.group(1))
+                .get("props", {})
+                .get("pageProps", {})
+                .get("dehydrateState", {})
+                .get("queries", [])
+            )
+        else:
+            queries = _flight_dehydrate_queries(resp.text)
+        if not queries:
             logger.warning("원티드 기업 페이지에 데이터가 없음 (company_id=%s)", company_id)
             return None
-
-        queries = (
-            json.loads(m.group(1))
-            .get("props", {})
-            .get("pageProps", {})
-            .get("dehydrateState", {})
-            .get("queries", [])
-        )
         info, summary = {}, {}
         payload = {}
         for q in queries:
